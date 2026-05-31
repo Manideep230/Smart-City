@@ -24,7 +24,8 @@ CORS(app, origins=Config.CORS_ORIGINS, supports_credentials=True)
 socketio = SocketIO(app, cors_allowed_origins="*", async_mode="threading")
 
 # ─── MongoDB Connection ─────────────────────────────────────
-client = MongoClient(Config.MONGO_URI)
+# Initialize client with a 3-second connection selection timeout to prevent long hangs during import
+client = MongoClient(Config.MONGO_URI, serverSelectionTimeoutMS=3000)
 db = client[Config.DATABASE_NAME]
 
 def ensure_indexes():
@@ -37,16 +38,6 @@ def ensure_indexes():
     db.sightings.create_index("camera_id")
     db.cameras.create_index("online_status")
     print("[OK] Database indexes verified")
-
-ensure_indexes()
-print(f"[OK] Connected to MongoDB: {Config.DATABASE_NAME}")
-
-# Cloak Room indexes
-try:
-    from models.cloak_room import ensure_cloak_indexes
-    ensure_cloak_indexes(db)
-except Exception as _e:
-    print(f"[WARN] Cloak Room index setup: {_e}")
 
 # ─── Swagger UI Setup ───────────────────────────────────────
 SWAGGER_URL = '/api/docs'
@@ -693,7 +684,21 @@ def handle_disconnect():
 # ─── Health Check ────────────────────────────────────────────
 @app.route('/api/health', methods=['GET'])
 def health():
-    return jsonify({"status": "ok", "app": "CriminalWatch", "version": "1.0.0"}), 200
+    status = "ok"
+    db_status = "connected"
+    try:
+        # Check connection status using a quick ping command
+        client.admin.command('ping', serverSelectionTimeoutMS=1000)
+    except Exception:
+        db_status = "disconnected"
+        status = "degraded"
+    
+    return jsonify({
+        "status": status,
+        "database": db_status,
+        "app": "CriminalWatch",
+        "version": "1.0.0"
+    }), 200 if status == "ok" else 503
 
 
 # ─── Criminal Delete (direct app route — bypasses blueprint routing conflicts) ──
@@ -747,11 +752,42 @@ def get_criminal_image(criminal_id):
     except:
         return "", 404
 
+# ─── Database Verification and Seeding ──────────────────────
+db_connected = False
+try:
+    # Verify connection
+    client.admin.command('ping')
+    db_connected = True
+    print(f"[OK] Connected to MongoDB: {Config.DATABASE_NAME}")
+    
+    # Run migrations and setup indexes
+    ensure_indexes()
+    
+    # Cloak Room indexes
+    try:
+        from models.cloak_room import ensure_cloak_indexes
+        ensure_cloak_indexes(db)
+    except Exception as _e:
+        print(f"[WARN] Cloak Room index setup: {_e}")
+        
+    # Seed initial values
+    try:
+        seed_admin()
+        seed_mobile_operator()
+        seed_camera()
+        print("[OK] Seeding verification complete")
+    except Exception as _e:
+        print(f"[WARN] Database seeding failed: {_e}")
+except Exception as e:
+    print("=" * 70)
+    print(f"[ERROR] Could not connect to MongoDB at startup!")
+    print(f"URI: {Config.MONGO_URI.split('@')[-1] if '@' in Config.MONGO_URI else Config.MONGO_URI}")
+    print(f"Details: {e}")
+    print("=" * 70)
+    print("[WARN] Application will boot, but database operations will fail.")
+
 # ─── Entry Point ─────────────────────────────────────────────
 if __name__ == '__main__':
-    seed_admin()
-    seed_mobile_operator()
-    seed_camera()
     print("[START] CriminalWatch Backend starting on http://localhost:5000")
     print("[DOCS] Swagger API Docs: http://localhost:5000/api/docs")
     socketio.run(app, host='0.0.0.0', port=5000, debug=True, allow_unsafe_werkzeug=True, use_reloader=False)

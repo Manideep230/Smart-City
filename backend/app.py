@@ -71,7 +71,10 @@ def swagger_spec():
             "version": "1.0.0",
             "contact": {"name": "CriminalWatch Team"}
         },
-        "servers": [{"url": "http://localhost:5000", "description": "Local Development"}],
+        "servers": [
+            {"url": request.host_url.rstrip('/'), "description": "Current Server Environment"},
+            {"url": "http://localhost:5000", "description": "Local Development"}
+        ],
         "components": {
             "securitySchemes": {
                 "BearerAuth": {

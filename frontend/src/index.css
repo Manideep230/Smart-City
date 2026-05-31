@@ -49,6 +49,77 @@
   --transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
 }
 
+/* ── Dark Theme Overrides ───────────────────────────────────── */
+[data-theme="dark"] {
+  --bg-primary:    #0f172a;
+  --bg-secondary:  #1e293b;
+  --bg-card:       #1e293b;
+  --bg-card-hover: #263345;
+  --bg-input:      #0f172a;
+
+  --border:        #334155;
+  --border-focus:  #3b82f6;
+
+  --text-primary:  #f1f5f9;
+  --text-secondary:#94a3b8;
+  --text-muted:    #64748b;
+
+  --accent:        #3b82f6;
+  --accent-glow:   #3b82f61a;
+
+  --danger:        #ef4444;
+  --danger-glow:   #ef44441a;
+  --success:       #22c55e;
+  --success-glow:  #22c55e1a;
+  --warning:       #f59e0b;
+  --warning-glow:  #f59e0b1a;
+  --purple:        #a78bfa;
+
+  --shadow-sm:     0 1px 4px rgba(0,0,0,0.3);
+  --shadow-md:     0 4px 16px rgba(0,0,0,0.4);
+  --shadow-lg:     0 8px 32px rgba(0,0,0,0.5);
+  --shadow-glow:   0 0 24px rgba(59,130,246,0.3);
+}
+
+[data-theme="dark"] .login-page {
+  background: linear-gradient(135deg, #0f172a 0%, #1e293b 50%, #0f172a 100%);
+}
+[data-theme="dark"] .login-card {
+  background: rgba(30,41,59,0.98);
+  border-color: rgba(59,130,246,0.2);
+}
+[data-theme="dark"] .data-table tr { background: var(--bg-card); }
+[data-theme="dark"] .data-table tr:hover { background: var(--bg-card-hover); }
+[data-theme="dark"] .modal { background: var(--bg-card); }
+[data-theme="dark"] .cloak-tab.active { background: var(--bg-card); border-bottom-color: var(--bg-card); }
+[data-theme="dark"] .form-input:focus,
+[data-theme="dark"] .form-select:focus,
+[data-theme="dark"] .form-textarea:focus { background: var(--bg-secondary); }
+[data-theme="dark"] .btn-outline { background: var(--bg-card); color: var(--text-primary); }
+[data-theme="dark"] .Toastify__toast {
+  background: var(--bg-card) !important;
+  color: var(--text-primary) !important;
+  border-color: var(--border) !important;
+}
+
+/* ── Theme Toggle Button ─────────────────────────────────────── */
+.theme-toggle-btn {
+  background: none; border: 1px solid var(--border);
+  color: var(--text-secondary);
+  cursor: pointer; font-size: 16px;
+  width: 34px; height: 34px;
+  border-radius: var(--radius-sm);
+  display: flex; align-items: center; justify-content: center;
+  transition: var(--transition); flex-shrink: 0;
+}
+.theme-toggle-btn:hover {
+  color: var(--accent);
+  border-color: var(--accent);
+  background: var(--accent-glow);
+  transform: rotate(15deg);
+}
+
+
 * { margin: 0; padding: 0; box-sizing: border-box; }
 
 body {

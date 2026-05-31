@@ -2,6 +2,7 @@ import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-d
 import { ToastContainer } from 'react-toastify';
 import 'react-toastify/dist/ReactToastify.css';
 import './index.css';
+import { ThemeProvider, useTheme } from './context/ThemeContext';
 
 import ProtectedRoute from './components/ProtectedRoute';
 import Login from './pages/Login';
@@ -20,11 +21,12 @@ import LocationTracker from './components/LocationTracker';
 import CloakMaintainerDashboard from './pages/cloak/CloakMaintainerDashboard';
 import CloakAdminPanel from './pages/cloak/CloakAdminPanel';
 
-function App() {
+function AppInner() {
+  const { theme } = useTheme();
   return (
     <Router>
-      <ToastContainer position="top-right" autoClose={4000} theme="light"
-        toastStyle={{ background: '#ffffff', border: '1px solid #dde3ed', color: '#0f172a' }} />
+      <ToastContainer position="top-right" autoClose={4000} theme={theme}
+        toastStyle={{ background: 'var(--bg-card)', border: '1px solid var(--border)', color: 'var(--text-primary)' }} />
       <LocationTracker />
       <Routes>
         <Route path="/login" element={<Login />} />
@@ -45,6 +47,14 @@ function App() {
         <Route path="*" element={<Navigate to="/login" replace />} />
       </Routes>
     </Router>
+  );
+}
+
+function App() {
+  return (
+    <ThemeProvider>
+      <AppInner />
+    </ThemeProvider>
   );
 }
 

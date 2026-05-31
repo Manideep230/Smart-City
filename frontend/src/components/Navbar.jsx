@@ -2,8 +2,11 @@ import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
   HiOutlineShieldCheck, HiOutlineUsers, HiOutlineCamera, HiOutlineBell, HiOutlineUserAdd,
   HiOutlineClipboardList, HiOutlineHome, HiOutlineCog, HiOutlineLogout, HiOutlineEye,
-  HiOutlinePencil, HiOutlineVideoCamera, HiOutlineArchive, HiOutlineKey
+  HiOutlinePencil, HiOutlineVideoCamera, HiOutlineArchive, HiOutlineKey,
+  HiOutlineMoon, HiOutlineSun
 } from 'react-icons/hi';
+import { useTheme } from '../context/ThemeContext';
+
 
 const adminLinks = [
   { to: '/admin',           icon: <HiOutlineHome />,        label: 'Dashboard' },
@@ -29,6 +32,7 @@ export default function Navbar() {
   const navigate  = useNavigate();
   const user      = JSON.parse(localStorage.getItem('cw_user') || '{}');
   const role      = user.role;
+  const { theme, toggleTheme } = useTheme();
 
   const handleLogout = () => {
     localStorage.removeItem('cw_token');
@@ -86,6 +90,13 @@ export default function Navbar() {
             {role === 'cloak_maintainer' ? 'Cloak Maintainer' : role || 'unknown'}
           </div>
         </div>
+        <button
+          className="theme-toggle-btn"
+          onClick={toggleTheme}
+          title={theme === 'light' ? 'Switch to Dark Mode' : 'Switch to Light Mode'}
+        >
+          {theme === 'light' ? <HiOutlineMoon /> : <HiOutlineSun />}
+        </button>
         <button className="logout-btn" onClick={handleLogout} title="Logout">
           <HiOutlineLogout />
         </button>

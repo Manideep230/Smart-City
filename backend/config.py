@@ -37,11 +37,12 @@ class Config:
     DEFAULT_ADMIN_NAME = "System Admin"
 
     # CORS — add your Vercel URL via FRONTEND_URL env variable on Railway
-    _frontend_url = os.environ.get("FRONTEND_URL", "")
+    _frontend_url = os.environ.get("FRONTEND_URL", "").rstrip("/")
     CORS_ORIGINS = [
         "http://localhost:5173",
         "http://localhost:5174",
         "http://localhost:3000",
         "http://127.0.0.1:5173",
         "http://127.0.0.1:5174",
+        "https://criminal-watch.vercel.app",
     ] + ([_frontend_url] if _frontend_url else [])

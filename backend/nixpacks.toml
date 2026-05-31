@@ -1,0 +1,8 @@
+[phases.setup]
+nixPkgs = ["...", "cmake", "gcc", "xorg.libX11", "libGL", "pkg-config"]
+
+[phases.build]
+cmds = ["pip install -r requirements.txt"]
+
+[start]
+cmd = "gunicorn --worker-class eventlet -w 1 app:app --bind 0.0.0.0:$PORT"

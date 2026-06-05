@@ -37,4 +37,4 @@
 **/*.sln
 **/*.sw?
 **/.git_backup/
-
+claude-mcp-server/

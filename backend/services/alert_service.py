@@ -141,7 +141,8 @@ class AlertService:
             msg['From']    = Config.SMTP_USERNAME
             msg['To']      = recipient_email
             
-            subject_prefix = f"🚨 Criminal Sighted Near You ({distance_str} km) — " if distance_str else "🚨 CriminalWatch Alert: "
+            is_missing = alert_data.get('is_missing_person', False)
+            subject_prefix = f"🚨 {'Missing Person' if is_missing else 'Criminal'} Sighted Near You ({distance_str} km) — " if distance_str else f"🚨 CriminalWatch Alert: {'Missing Person' if is_missing else 'Criminal'} "
             msg['Subject'] = f"{subject_prefix}{criminal_name} Sighted!"
 
             # Build attachment note lines for the HTML body
@@ -162,7 +163,7 @@ class AlertService:
                           border:1px solid #00d4ff33;">
 
                 <h1 style="color:#ff3366; margin-top:0; font-size:22px;">
-                  🚨 Criminal Sighting Alert
+                  🚨 {'Missing Person' if is_missing else 'Criminal'} Sighting Alert
                 </h1>
                 <hr style="border:none; border-top:1px solid #00d4ff33; margin:16px 0;">
 

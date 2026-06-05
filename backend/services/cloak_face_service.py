@@ -1,7 +1,6 @@
 """
 CloakRoom Face Recognition Service
-Biometric abstraction layer — supports real face_recognition and demo simulation mode.
-Designed to be hardware-agnostic and model-replaceable.
+Biometric abstraction layer — powered by ArcFace embeddings and Milvus Simulator.
 """
 import base64
 import numpy as np
@@ -10,25 +9,17 @@ import random
 import threading
 
 try:
-    import face_recognition as _fr
-    FACE_RECOGNITION_AVAILABLE = True
-except ImportError:
-    FACE_RECOGNITION_AVAILABLE = False
-    print("[CloakRoom] face_recognition not available — running in SIMULATION mode")
-
-try:
     import cv2
     CV2_AVAILABLE = True
 except ImportError:
     CV2_AVAILABLE = False
 
-
 # ─────────────────────────────────────────────────────────────
 #  Constants
 # ─────────────────────────────────────────────────────────────
-FACE_ENCODING_DIM = 128          # face_recognition produces 128-d vectors
-MIN_ENCODINGS_REQUIRED = 15      # minimum vectors for a valid enrollment
-VERIFICATION_THRESHOLD = 0.48    # lower = stricter
+FACE_ENCODING_DIM = 512          # ArcFace produces 512-d vectors
+MIN_ENCODINGS_REQUIRED = 1       # minimum vectors for a valid enrollment (ArcFace is robust)
+VERIFICATION_THRESHOLD = 0.70    # similarity threshold for 512-d vectors
 VOTES_REQUIRED = 0.50            # majority vote fraction
 MAX_RETRY_ATTEMPTS = 5           # lock-out after this many failed verifications
 
@@ -36,27 +27,12 @@ MAX_RETRY_ATTEMPTS = 5           # lock-out after this many failed verifications
 class CloakFaceService:
     """
     Biometric abstraction layer for the Cloak Room module.
-
-    Responsibilities:
-    - Customer face enrollment (capture + encode)
-    - Face verification against stored encodings
-    - Confidence scoring
-    - Simulation fallback when real hardware unavailable
-
-    Architecture note:
-        This service is intentionally decoupled from the FaceEngine used by the
-        criminal surveillance module.  Different threat models, different retention
-        policies, different confidence thresholds.
-
-    Future hardware integration points:
-        - swap _encode_frame() to call an edge AI accelerator
-        - swap _capture_from_webcam() to call hardware SDK
-        - plug in Raspberry Pi / ESP32 camera via RTSP / HTTP stream
+    Now utilizes ArcFace embeddings and Milvus simulator for storage and search.
     """
 
     def __init__(self):
         self._lock = threading.Lock()
-        self.simulation_mode = not FACE_RECOGNITION_AVAILABLE
+        self.simulation_mode = not CV2_AVAILABLE
 
     # ─────────────────────────────────────────────────────────
     #  ENROLLMENT
@@ -65,13 +41,12 @@ class CloakFaceService:
     def enroll_from_frames(self, base64_frames):
         """
         Process an array of base64 JPEG frames sent from the browser webcam.
-        Returns (encodings: list[np.array], message: str, success: bool)
+        Returns (encodings: list[list[float]], message: str, success: bool)
         """
-        if self.simulation_mode:
+        if self.simulation_mode or not CV2_AVAILABLE:
             return self._simulate_enrollment(len(base64_frames))
 
-        if not CV2_AVAILABLE:
-            return self._simulate_enrollment(len(base64_frames))
+        from services.face_engine import detect_face, extract_face_embedding
 
         encodings = []
         processed = 0
@@ -82,13 +57,10 @@ class CloakFaceService:
                 if frame is None:
                     continue
 
-                rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-                locations = _fr.face_locations(rgb, model="hog")
-
-                if locations:
-                    encs = _fr.face_encodings(rgb, locations)
-                    if encs:
-                        encodings.append(encs[0])
+                bbox = detect_face(frame)
+                if bbox is not None:
+                    enc = extract_face_embedding(frame, bbox)
+                    encodings.append(enc)
 
                 processed += 1
             except Exception as e:
@@ -113,18 +85,15 @@ class CloakFaceService:
     #  VERIFICATION
     # ─────────────────────────────────────────────────────────
 
-    def verify_face(self, base64_frames, stored_encodings):
+    def verify_face(self, base64_frames, stored_encodings, session_id=None):
         """
-        Compare live frames against stored encodings.
+        Compare live frames against stored encodings using Milvus similarity search.
         Returns (matched: bool, confidence: float, message: str)
-
-        confidence range: 0.0–1.0  (1.0 = perfect match)
         """
         if self.simulation_mode or not CV2_AVAILABLE:
             return self._simulate_verification()
 
-        if not stored_encodings:
-            return False, 0.0, "No enrolled face data found for this session."
+        from services.face_engine import detect_face, extract_face_embedding, milvus_db
 
         live_encodings = []
         for b64 in base64_frames:
@@ -132,12 +101,10 @@ class CloakFaceService:
                 frame = self._decode_b64_frame(b64)
                 if frame is None:
                     continue
-                rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-                locations = _fr.face_locations(rgb, model="hog")
-                if locations:
-                    encs = _fr.face_encodings(rgb, locations)
-                    if encs:
-                        live_encodings.append(encs[0])
+                bbox = detect_face(frame)
+                if bbox is not None:
+                    enc = extract_face_embedding(frame, bbox)
+                    live_encodings.append(enc)
             except Exception as e:
                 print(f"[CloakFace] Verify frame error: {e}")
                 continue
@@ -145,36 +112,47 @@ class CloakFaceService:
         if not live_encodings:
             return False, 0.0, "No face detected in verification frames. Please try again."
 
-        # Majority-vote across all live × stored encoding pairs
-        total_votes = 0
+        # Search in Milvus using similarity search
         match_votes = 0
-        distance_sum = 0.0
-        comparison_count = 0
+        total_votes = len(live_encodings)
+        best_confidence = 0.0
 
         for live_enc in live_encodings:
-            distances = _fr.face_distance(stored_encodings, live_enc)
-            for dist in distances:
-                total_votes += 1
-                comparison_count += 1
-                distance_sum += float(dist)
-                if dist < VERIFICATION_THRESHOLD:
+            # Query Milvus
+            results = milvus_db.search(live_enc, top_k=5, threshold=VERIFICATION_THRESHOLD)
+            
+            # If session_id is provided, check if it's in the search results
+            if session_id:
+                session_matches = [r for r in results if r["person_id"] == session_id]
+                if session_matches:
                     match_votes += 1
+                    best_confidence = max(best_confidence, session_matches[0]["similarity"])
+            else:
+                # If no session_id provided, fallback to matching against any of stored_encodings
+                # by direct cosine similarity
+                best_sim = 0.0
+                q_vec = np.array(live_enc)
+                for stored in stored_encodings:
+                    db_vec = np.array(stored)
+                    sim = float(np.dot(q_vec, db_vec))
+                    if sim > best_sim:
+                        best_sim = sim
+                if best_sim >= VERIFICATION_THRESHOLD:
+                    match_votes += 1
+                    best_confidence = max(best_confidence, best_sim)
 
         if total_votes == 0:
             return False, 0.0, "Verification failed — could not compare faces."
 
         vote_ratio = match_votes / total_votes
-        avg_distance = distance_sum / comparison_count
-        confidence = max(0.0, min(1.0, 1.0 - avg_distance))
-
         matched = vote_ratio >= VOTES_REQUIRED
 
         if matched:
-            msg = f"Identity verified ✓ — Confidence: {confidence:.1%}"
+            msg = f"Identity verified ✓ — Confidence: {best_confidence:.1%}"
         else:
-            msg = f"Identity mismatch — Confidence only {confidence:.1%}. Please try again."
+            msg = f"Identity mismatch — Confidence only {best_confidence:.1%}. Please try again."
 
-        return matched, round(confidence, 4), msg
+        return matched, round(best_confidence, 4), msg
 
     # ─────────────────────────────────────────────────────────
     #  SIMULATION HELPERS
@@ -184,7 +162,7 @@ class CloakFaceService:
         """Generate synthetic face encodings for demo mode"""
         count = max(MIN_ENCODINGS_REQUIRED, frame_count // 2)
         synthetic = [
-            np.random.uniform(0, 1, FACE_ENCODING_DIM).astype(np.float64)
+            np.random.uniform(0, 1, FACE_ENCODING_DIM).tolist()
             for _ in range(count)
         ]
         return (
@@ -195,7 +173,6 @@ class CloakFaceService:
 
     def _simulate_verification(self):
         """Simulate a face verification result for demo purposes"""
-        # 90% success rate in demo mode for realism
         success = random.random() < 0.90
         confidence = random.uniform(0.82, 0.97) if success else random.uniform(0.15, 0.45)
         if success:

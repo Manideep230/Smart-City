@@ -24,6 +24,7 @@ class Config:
     SMTP_USERNAME = os.environ.get("SMTP_USERNAME", "manideepjuvvala215@gmail.com")
     SMTP_PASSWORD = os.environ.get("SMTP_PASSWORD", "gfym fqbn jvqs zkup")
     ADMIN_EMAIL = os.environ.get("ADMIN_EMAIL", "manideepjuvvala215@gmail.com")
+    SMARTCITY_DEVICE_BASE_URL = os.environ.get("SMARTCITY_DEVICE_BASE_URL", "https://www.smartcity.com")
 
     # Face Recognition
     FACE_MATCH_THRESHOLD = 0.42  # Strict: lower = stricter (face_recognition default is 0.6)

@@ -9,7 +9,7 @@ export default function ProtectedRoute({ children, allowedRoles }) {
   if (allowedRoles && !allowedRoles.includes(user.role)) {
     const fallback =
       user.role === 'admin'            ? '/admin'  :
-      user.role === 'cloak_maintainer' ? '/cloak'  : '/officer';
+      user.role === 'cloak_maintainer' || user.role === 'pod_maintainer' ? '/cloak'  : '/officer';
     return <Navigate to={fallback} replace />;
   }
   return children;

@@ -5,7 +5,7 @@ import FaceCapture from '../../components/FaceCapture';
 
 const STEPS = ['Select Session', 'Verify Face', 'Open & Collect'];
 
-export default function CloakRetrieval({ sessions, onDone }) {
+export default function CloakRetrieval({ sessions, onDone, apiService = cloakAPI, isPods = false }) {
   const [step, setStep]       = useState(0);
   const [selected, setSelected] = useState(null);
   const [verifyResult, setVerifyResult] = useState(null);
@@ -27,7 +27,7 @@ export default function CloakRetrieval({ sessions, onDone }) {
   const handleVerify = async (frames) => {
     setVerifying(true);
     try {
-      const res = await cloakAPI.verifyFace(selected.id, frames);
+      const res = await apiService.verifyFace(selected.id, frames);
       setVerifyResult(res.data);
       if (res.data.matched) {
         toast.success(`✅ Identity verified (${(res.data.confidence * 100).toFixed(1)}%)`);
@@ -48,10 +48,10 @@ export default function CloakRetrieval({ sessions, onDone }) {
   const handleOpenLocker = async () => {
     setOpening(true);
     try {
-      await cloakAPI.openLocker(selected.id);
-      toast.info(`🔓 Locker #${selected.locker_number} is opening…`);
+      await apiService.openLocker(selected.id);
+      toast.info(`🔓 ${isPods ? 'Pod' : 'Locker'} #${selected.locker_number} is opening…`);
     } catch (err) {
-      toast.error('Failed to trigger locker open');
+      toast.error(`Failed to trigger ${isPods ? 'pod' : 'locker'} open`);
     } finally { setOpening(false); }
   };
 
@@ -59,8 +59,8 @@ export default function CloakRetrieval({ sessions, onDone }) {
   const handleComplete = async () => {
     setCompleting(true);
     try {
-      await cloakAPI.completeRetrieval(selected.id, { notes: 'Customer collected items' });
-      toast.success('✅ Session completed. Locker released.');
+      await apiService.completeRetrieval(selected.id, { notes: 'Customer collected items' });
+      toast.success(`✅ Session completed. ${isPods ? 'Pod' : 'Locker'} released.`);
       onDone();
     } catch (err) {
       toast.error('Failed to complete session');
@@ -120,7 +120,7 @@ export default function CloakRetrieval({ sessions, onDone }) {
       {step === 1 && (
         <div className="animate-in">
           <div className="cloak-session-banner">
-            🗄️ Locker <strong>#{selected?.locker_number}</strong> &nbsp;|&nbsp;
+            {isPods ? '📦' : '🗄️'} {isPods ? 'Pod' : 'Locker'} <strong>#{selected?.locker_number}</strong> &nbsp;|&nbsp;
             👤 <strong>{selected?.customer_name}</strong> &nbsp;|&nbsp;
             🆔 {selected?.session_id}
           </div>
@@ -185,7 +185,7 @@ export default function CloakRetrieval({ sessions, onDone }) {
 
           <div style={{ display: 'flex', gap: 12, justifyContent: 'center', flexWrap: 'wrap' }}>
             <button className="btn btn-outline" id="btn-open-locker" onClick={handleOpenLocker} disabled={opening}>
-              {opening ? <span className="spinner" /> : '🔓 Open Locker'}
+              {opening ? <span className="spinner" /> : `🔓 Open ${isPods ? 'Pod' : 'Locker'}`}
             </button>
             <button className="btn btn-success btn-lg" id="btn-confirm-collection"
               onClick={handleComplete} disabled={completing}>

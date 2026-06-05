@@ -17,7 +17,7 @@ export default function Login() {
     if (token && user) {
       if (user.email === 'mobile@gmail.com') {
         navigate('/mobile-node', { replace: true });
-      } else if (user.role === 'cloak_maintainer') {
+      } else if (user.role === 'cloak_maintainer' || user.role === 'pod_maintainer') {
         navigate('/cloak', { replace: true });
       } else {
         navigate(user.role === 'admin' ? '/admin' : '/officer', { replace: true });
@@ -35,7 +35,7 @@ export default function Login() {
       localStorage.setItem('cw_user', JSON.stringify(data.user));
       if (data.user.email === 'mobile@gmail.com') {
         navigate('/mobile-node');
-      } else if (data.user.role === 'cloak_maintainer') {
+      } else if (data.user.role === 'cloak_maintainer' || data.user.role === 'pod_maintainer') {
         navigate('/cloak');
       } else {
         navigate(data.user.role === 'admin' ? '/admin' : '/officer');
@@ -52,8 +52,8 @@ export default function Login() {
       <div className="login-card">
         <div className="login-logo">
           <div style={{ fontSize: '48px', marginBottom: '12px' }}>🛡️</div>
-          <h1>CriminalWatch</h1>
-          <p>Criminal Surveillance & Face Recognition System</p>
+          <h1>Smart City</h1>
+          <p>Smart City Surveillance & Face Recognition System</p>
         </div>
         {error && <div style={{ background: 'var(--danger-glow)', color: 'var(--danger)', padding: '10px 16px', borderRadius: '8px', fontSize: '13px', marginBottom: '16px', border: '1px solid var(--danger)44' }}>{error}</div>}
         <form onSubmit={handleSubmit}>

@@ -17,7 +17,7 @@ api.interceptors.request.use((config) => {
 api.interceptors.response.use(
   (res) => res,
   (err) => {
-    if (err.response?.status === 401) {
+    if (err.response?.status === 401 || err.response?.status === 403) {
       localStorage.removeItem('cw_token');
       localStorage.removeItem('cw_user');
       window.location.href = '/login';
@@ -81,6 +81,7 @@ export const settingsAPI = {
 export const mobileCameraAPI = {
    startSession: (data) => api.post('/mobile-camera/session', data),
    stopSession: (camera_id) => api.post('/mobile-camera/stop', { camera_id }),
+   processFrame: (data) => api.post('/mobile-camera/process-frame', data),
  };
 export const adminAPI = {
   getDashboardData: () => api.get('/admin/dashboard'),
@@ -97,6 +98,10 @@ export const cloakAPI = {
   setLockerStatus:     (id, data)   => api.put(`/cloak/lockers/${id}/status`, data),
   // Stats
   getStats:            ()           => api.get('/cloak/stats'),
+  // IoT devices
+  getDevices:          ()           => api.get('/cloak/devices'),
+  createDevices:       (data)       => api.post('/cloak/devices', data),
+  updateDeviceStatus:  (id, status) => api.put(`/cloak/devices/${id}/status`, { status }),
   // Sessions
   createSession:       (data)       => api.post('/cloak/sessions', data),
   listSessions:        (status)     => api.get('/cloak/sessions', { params: { status } }),
@@ -108,6 +113,45 @@ export const cloakAPI = {
   cancelSession:       (id, data)   => api.post(`/cloak/sessions/${id}/cancel`, data),
   // Audit
   getAuditLog:         (params)     => api.get('/cloak/audit-log', { params }),
+};
+
+export const podsAPI = {
+  // Maintainer mgmt (admin)
+  getMaintainers:      ()           => api.get('/pods/maintainers'),
+  createMaintainer:    (data)       => api.post('/pods/maintainers', data),
+  updateMaintainer:    (id, data)   => api.put(`/pods/maintainers/${id}`, data),
+  deleteMaintainer:    (id)         => api.delete(`/pods/maintainers/${id}`),
+  // Pods
+  getLockers:          ()           => api.get('/pods/lockers'), // /pods/lockers maps to pods in backend route
+  setLockerStatus:     (id, data)   => api.put(`/pods/lockers/${id}/status`, data),
+  // Stats
+  getStats:            ()           => api.get('/pods/stats'),
+  // IoT devices
+  getDevices:          ()           => api.get('/pods/devices'),
+  createDevices:       (data)       => api.post('/pods/devices', data),
+  updateDeviceStatus:  (id, status) => api.put(`/pods/devices/${id}/status`, { status }),
+  // Sessions
+  createSession:       (data)       => api.post('/pods/sessions', data),
+  listSessions:        (status)     => api.get('/pods/sessions', { params: { status } }),
+  getSession:          (id)         => api.get(`/pods/sessions/${id}`),
+  enrollFace:          (id, frames) => api.post(`/pods/sessions/${id}/enroll-face`, { frames }),
+  verifyFace:          (id, frames) => api.post(`/pods/sessions/${id}/verify-face`, { frames }),
+  openLocker:          (id)         => api.post(`/pods/sessions/${id}/open-locker`),
+  completeRetrieval:   (id, data)   => api.post(`/pods/sessions/${id}/complete`, data),
+  cancelSession:       (id, data)   => api.post(`/pods/sessions/${id}/cancel`, data),
+  // Audit
+  getAuditLog:         (params)     => api.get('/pods/audit-log', { params }),
+};
+
+export const dbAdminAPI = {
+  getStats: () => api.get('/db-admin/stats'),
+  export: () => api.get('/db-admin/export'),
+  import: (data) => api.post('/db-admin/import', data),
+  clearSightings: () => api.post('/db-admin/clear-sightings'),
+  clearCloakroom: () => api.post('/db-admin/clear-cloakroom'),
+  reindexMilvus: () => api.post('/db-admin/reindex-milvus'),
+  getUsers: (filters) => api.get('/db-admin/users', { params: filters }),
+  resetPassword: (id, new_password) => api.post(`/db-admin/users/${id}/reset-password`, { new_password }),
 };
 
 export default api;

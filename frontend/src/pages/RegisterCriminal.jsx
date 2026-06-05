@@ -7,6 +7,7 @@ import { HiOutlinePlus, HiOutlineTrash, HiOutlineCamera, HiOutlineVideoCamera } 
 
 export default function RegisterCriminal() {
   const navigate = useNavigate();
+  const listPath = window.location.pathname.startsWith('/admin') ? '/admin/criminals' : '/officer/criminals';
   const [step, setStep] = useState(1);
   const [saving, setSaving] = useState(false);
   const [capturing, setCapturing] = useState(false);
@@ -23,6 +24,7 @@ export default function RegisterCriminal() {
   const framesRef = useRef([]);
   const scanIntervalRef = useRef(null);
   const countdownRef = useRef(null);
+  const [photoMode, setPhotoMode] = useState('capture'); // 'capture' or 'upload'
 
   const [form, setForm] = useState({
     name: '', crimes: [''], contact_details: { phone: '', address: '', email: '' },
@@ -40,9 +42,9 @@ export default function RegisterCriminal() {
 
   // Handle live camera for photo capture and video scan
   useEffect(() => {
-    if (step === 2 && !form.main_photo) {
+    if (step === 2 && !form.main_photo && photoMode === 'capture') {
       startCamera();
-    } else if (step === 3 && !captureResult) {
+    } else if (step === 3 && !captureResult && photoMode === 'capture') {
       startCamera();
     } else {
       stopCamera();
@@ -52,7 +54,18 @@ export default function RegisterCriminal() {
       clearInterval(scanIntervalRef.current);
       clearInterval(countdownRef.current);
     };
-  }, [step, form.main_photo, captureResult]);
+  }, [step, form.main_photo, captureResult, photoMode]);
+
+  const handlePhotoUpload = (e) => {
+    const file = e.target.files[0];
+    if (file) {
+      const reader = new FileReader();
+      reader.onloadend = () => {
+        updateField('main_photo', reader.result.split(',')[1]);
+      };
+      reader.readAsDataURL(file);
+    }
+  };
 
   const startCamera = async () => {
     try {
@@ -106,69 +119,13 @@ export default function RegisterCriminal() {
         main_photo: form.main_photo,
         additional_details: Object.fromEntries(form.additional_details.filter(d => d.key.trim()).map(d => [d.key, d.value]))
       };
-      const { data } = await criminalsAPI.create(payload);
-      setCriminalId(data.id);
-      toast.success('Criminal info saved! Proceed to face capture.');
-      setStep(3);
+      await criminalsAPI.create(payload);
+      toast.success('Criminal registered successfully!');
+      navigate(listPath);
     } catch (err) { 
       toast.error(err.response?.data?.error || 'Failed to save'); 
     } finally { 
       setSaving(false); 
-    }
-  };
-
-  const start15sScan = () => {
-    if (!videoRef.current || !canvasRef.current) return;
-    setCapturing(true);
-    setScanTimer(15);
-    setScanInstruction('Look Straight');
-    framesRef.current = [];
-    
-    countdownRef.current = setInterval(() => {
-      setScanTimer(prev => {
-        const next = prev - 1;
-        if (next <= 0) {
-          clearInterval(countdownRef.current);
-          clearInterval(scanIntervalRef.current);
-          finishScanAndUpload();
-          return 0;
-        }
-        // Directional prompts every 3s
-        if (next > 12) setScanInstruction('Look Straight');
-        else if (next > 9) setScanInstruction('Turn Slightly Left');
-        else if (next > 6) setScanInstruction('Turn Slightly Right');
-        else if (next > 3) setScanInstruction('Look Up');
-        else setScanInstruction('Look Down');
-        return next;
-      });
-    }, 1000);
-
-    // Capture at 5 FPS
-    scanIntervalRef.current = setInterval(() => {
-      const video = videoRef.current;
-      const canvas = canvasRef.current;
-      if (!video || !canvas || video.videoWidth === 0) return;
-      canvas.width = 480; 
-      canvas.height = (480 / video.videoWidth) * video.videoHeight;
-      const ctx = canvas.getContext('2d');
-      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-      const dataUrl = canvas.toDataURL('image/jpeg', 0.6); 
-      framesRef.current.push(dataUrl.split(',')[1]);
-    }, 200); 
-  };
-
-  const finishScanAndUpload = async () => {
-    setScanInstruction('Uploading and analyzing frames...');
-    try {
-      const { data } = await criminalsAPI.processFrames(criminalId, { frames: framesRef.current });
-      setCaptureResult(data);
-      if (data.success) toast.success(`Extracted ${data.encoding_count} face encodings successfully!`);
-      else toast.error(data.message);
-    } catch (err) {
-      setCaptureResult({ success: false, message: err.response?.data?.message || 'Failed to process video frames.' });
-      toast.error('Face capture failed');
-    } finally {
-      setCapturing(false);
     }
   };
 
@@ -178,12 +135,12 @@ export default function RegisterCriminal() {
       <main className="main-content">
         <div className="page-header">
           <h2>Register Criminal</h2>
-          <p>Step {step} of 3 — {step === 1 ? 'Criminal Details' : step === 2 ? 'Live Photo Capture' : 'Guided Face AI Scan'}</p>
+          <p>Step {step} of 2 — {step === 1 ? 'Criminal Details' : 'Live Photo Capture'}</p>
         </div>
 
         {/* Step Progress */}
         <div style={{ display: 'flex', gap: '8px', marginBottom: '28px' }}>
-          {[1, 2, 3].map(s => (
+          {[1, 2].map(s => (
             <div key={s} style={{ flex: 1, height: '4px', borderRadius: '2px', background: s <= step ? 'var(--accent)' : 'var(--border)', transition: 'all 0.3s' }} />
           ))}
         </div>
@@ -252,96 +209,76 @@ export default function RegisterCriminal() {
           {step === 2 && (
             <>
               <div className="form-group">
-                <label className="form-label" style={{ marginBottom: '16px' }}>Take Profile Photo (Clear face image)</label>
+                <label className="form-label" style={{ marginBottom: '16px' }}>Provide Profile Photo (Clear face image)</label>
                 
-                {!form.main_photo ? (
-                  <div style={{ textAlign: 'center', background: '#1e293b', borderRadius: '12px', padding: '16px', border: '1px solid var(--border)' }}>
-                    <video 
-                      ref={videoRef} 
-                      autoPlay 
-                      playsInline 
-                      muted 
-                      style={{ width: '100%', maxWidth: '640px', borderRadius: '8px', backgroundColor: '#111', minHeight: '300px' }} 
-                    />
-                    <div style={{ marginTop: '20px' }}>
-                      <button className="btn btn-success btn-lg" onClick={capturePhoto}>
-                        <HiOutlineCamera /> Snap Photo
-                      </button>
+                <div style={{ display: 'flex', gap: '10px', marginBottom: '20px', justifyContent: 'center' }}>
+                  <button className={`btn ${photoMode === 'capture' ? 'btn-primary' : 'btn-outline'}`} onClick={() => setPhotoMode('capture')}><HiOutlineCamera style={{ marginRight: '6px' }} /> Live Capture</button>
+                  <button className={`btn ${photoMode === 'upload' ? 'btn-primary' : 'btn-outline'}`} onClick={() => setPhotoMode('upload')}>📁 Upload Photo</button>
+                </div>
+                
+                {photoMode === 'capture' && (
+                  !form.main_photo ? (
+                    <div style={{ textAlign: 'center', background: '#1e293b', borderRadius: '12px', padding: '16px', border: '1px solid var(--border)' }}>
+                      <video 
+                        ref={videoRef} 
+                        autoPlay 
+                        playsInline 
+                        muted 
+                        style={{ width: '100%', maxWidth: '640px', borderRadius: '8px', backgroundColor: '#111', minHeight: '300px' }} 
+                      />
+                      <div style={{ marginTop: '20px' }}>
+                        <button className="btn btn-success btn-lg" onClick={capturePhoto}>
+                          <HiOutlineCamera /> Snap Photo
+                        </button>
+                      </div>
                     </div>
-                  </div>
-                ) : (
-                  <div style={{ textAlign: 'center', padding: '16px', border: '1px solid var(--border)', borderRadius: '12px', background: 'var(--bg-secondary)' }}>
-                    <img 
-                      src={`data:image/jpeg;base64,${form.main_photo}`} 
-                      alt="Captured Preview" 
-                      style={{ maxWidth: '100%', maxHeight: '400px', borderRadius: '8px', boxShadow: '0 4px 12px rgba(0,0,0,0.5)' }} 
-                    />
-                    <div style={{ marginTop: '20px' }}>
-                      <button className="btn btn-outline" onClick={retakePhoto}>📸 Retake Photo</button>
+                  ) : (
+                    <div style={{ textAlign: 'center', padding: '16px', border: '1px solid var(--border)', borderRadius: '12px', background: 'var(--bg-secondary)' }}>
+                      <img 
+                        src={`data:image/jpeg;base64,${form.main_photo}`} 
+                        alt="Captured Preview" 
+                        style={{ maxWidth: '100%', maxHeight: '400px', borderRadius: '8px', boxShadow: '0 4px 12px rgba(0,0,0,0.5)' }} 
+                      />
+                      <div style={{ marginTop: '20px' }}>
+                        <button className="btn btn-outline" onClick={retakePhoto}>📸 Retake Photo</button>
+                      </div>
                     </div>
-                  </div>
+                  )
                 )}
-                <canvas ref={canvasRef} style={{ display: 'none' }} />
-              </div>
-              
-              <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: '30px' }}>
-                <button className="btn btn-outline" onClick={() => { stopCamera(); setStep(1); }}>← Back</button>
-                <button className="btn btn-primary" onClick={handleSaveInfo} disabled={saving || !form.main_photo}>
-                  {saving ? <><span className="spinner" /> Saving...</> : 'Save & Proceed to Guided Scan →'}
-                </button>
-              </div>
-            </>
-          )}
 
-          {step === 3 && (
-            <>
-              <div style={{ textAlign: 'center', padding: '20px 0' }}>
-                <HiOutlineVideoCamera style={{ fontSize: '48px', color: 'var(--accent)', marginBottom: '16px' }} />
-                <h3>15-Second Guided AI Scan</h3>
-                <p style={{ color: 'var(--text-secondary)', marginBottom: '20px' }}>
-                  Please follow the on-screen prompts. We will record 15 seconds of video from different angles to build a robust recognition model.
-                </p>
-                
-                {/* Video Preview during scan */}
-                {!captureResult && (
-                  <div style={{ position: 'relative', margin: '0 auto 20px', maxWidth: '640px', borderRadius: '12px', overflow: 'hidden', border: `2px solid ${capturing ? 'var(--accent)' : 'var(--border)'}` }}>
-                    <video ref={videoRef} autoPlay playsInline muted style={{ width: '100%', display: 'block', backgroundColor: '#000', minHeight: '300px' }} />
-                    <canvas ref={canvasRef} style={{ display: 'none' }} />
-                    
-                    {capturing && (
-                      <div style={{ position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', background: 'rgba(0,0,0,0.4)', color: '#fff' }}>
-                        <div style={{ fontSize: '48px', fontWeight: 'bold', textShadow: '0 2px 10px rgba(0,0,0,0.5)' }}>{scanTimer}s</div>
-                        <div style={{ fontSize: '24px', fontWeight: '600', marginTop: '10px', textTransform: 'uppercase', letterSpacing: '1px', textShadow: '0 2px 10px rgba(0,0,0,0.5)' }}>
-                          {scanInstruction}
+                {photoMode === 'upload' && (
+                  <div style={{ textAlign: 'center', background: '#1e293b', borderRadius: '12px', padding: '30px', border: '2px dashed var(--border)' }}>
+                    {!form.main_photo ? (
+                      <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '15px' }}>
+                        <p style={{ color: 'var(--text-secondary)' }}>Upload a clear passport-style photo of the individual.</p>
+                        <input type="file" accept="image/*" onChange={handlePhotoUpload} style={{ display: 'none' }} id="photo-upload" />
+                        <label htmlFor="photo-upload" className="btn btn-primary" style={{ cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
+                          📁 Choose File
+                        </label>
+                      </div>
+                    ) : (
+                      <div>
+                         <img 
+                          src={`data:image/jpeg;base64,${form.main_photo}`} 
+                          alt="Uploaded Preview" 
+                          style={{ maxWidth: '100%', maxHeight: '400px', borderRadius: '8px', boxShadow: '0 4px 12px rgba(0,0,0,0.5)' }} 
+                        />
+                        <div style={{ marginTop: '20px' }}>
+                          <button className="btn btn-outline" onClick={() => updateField('main_photo', '')}>🗑️ Remove Photo</button>
                         </div>
                       </div>
                     )}
                   </div>
                 )}
                 
-                {captureResult && (
-                  <div style={{ padding: '16px', borderRadius: '12px', marginBottom: '20px', background: captureResult.success ? 'var(--success-glow)' : 'var(--danger-glow)', border: `1px solid ${captureResult.success ? 'var(--success)' : 'var(--danger)'}44` }}>
-                    <p style={{ color: captureResult.success ? 'var(--success)' : 'var(--danger)', fontWeight: 600 }}>{captureResult.message}</p>
-                    {captureResult.encoding_count !== undefined && <p style={{ fontSize: '13px', marginTop: '4px', color: 'var(--text-secondary)' }}>Valid Encodings: {captureResult.encoding_count}</p>}
-                  </div>
-                )}
-                
-                {!captureResult && (
-                  <button className="btn btn-primary btn-lg" onClick={start15sScan} disabled={capturing}>
-                    {capturing ? <><span className="spinner" /> Recording...</> : <><HiOutlineVideoCamera /> Start 15s Scan</>}
-                  </button>
-                )}
-                
-                {captureResult?.success && (
-                  <div style={{ marginTop: '20px' }}>
-                    <button className="btn btn-success btn-lg" onClick={() => navigate('/officer/criminals')}>✅ Scan Complete — View Database</button>
-                  </div>
-                )}
-                {!captureResult?.success && captureResult && (
-                  <div style={{ marginTop: '20px' }}>
-                    <button className="btn btn-outline" onClick={() => navigate('/officer/criminals')}>Skip this step for now</button>
-                  </div>
-                )}
+                <canvas ref={canvasRef} style={{ display: 'none' }} />
+              </div>
+              
+              <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: '30px' }}>
+                <button className="btn btn-outline" onClick={() => { stopCamera(); setStep(1); }}>← Back</button>
+                <button className="btn btn-primary" onClick={handleSaveInfo} disabled={saving || !form.main_photo}>
+                  {saving ? <><span className="spinner" /> Saving...</> : 'Complete Registration'}
+                </button>
               </div>
             </>
           )}

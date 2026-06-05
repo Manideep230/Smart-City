@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
-import { cloakAPI } from '../../services/api';
+import { cloakAPI, podsAPI } from '../../services/api';
 import { connectSocket } from '../../services/socket';
 import Navbar from '../../components/Navbar';
 import CloakDeposit from './CloakDeposit';
@@ -26,20 +26,55 @@ export default function CloakMaintainerDashboard() {
   const [selectedLocker, setSelectedLocker] = useState(null);
   const [overrideModal, setOverrideModal]   = useState(false);
   const [overrideStatus, setOverrideStatus] = useState('available');
+  const [apiService, setApiService]         = useState(cloakAPI);
+  const [isPods, setIsPods]                 = useState(false);
 
   const load = useCallback(async () => {
     try {
+      // First try cloakAPI
       const [lockersRes, sessionsRes, statsRes] = await Promise.all([
         cloakAPI.getLockers(),
         cloakAPI.listSessions(),
         cloakAPI.getStats(),
       ]);
-      setLockers(lockersRes.data);
-      setSessions(sessionsRes.data);
-      setStats(statsRes.data.sessions);
-      setActivity(statsRes.data.recent_activity || []);
+
+      if (lockersRes.data && lockersRes.data.length > 0) {
+        setLockers(lockersRes.data);
+        setSessions(sessionsRes.data);
+        setStats(statsRes.data.sessions);
+        setActivity(statsRes.data.recent_activity || []);
+        setApiService(cloakAPI);
+        setIsPods(false);
+      } else {
+        // Try podsAPI
+        const [podsRes, podSessionsRes, podStatsRes] = await Promise.all([
+          podsAPI.getLockers(),
+          podsAPI.listSessions(),
+          podsAPI.getStats(),
+        ]);
+        setLockers(podsRes.data);
+        setSessions(podSessionsRes.data);
+        setStats(podStatsRes.data.sessions);
+        setActivity(podStatsRes.data.recent_activity || []);
+        setApiService(podsAPI);
+        setIsPods(true);
+      }
     } catch (err) {
-      toast.error('Failed to load cloak room data');
+      try {
+        const [podsRes, podSessionsRes, podStatsRes] = await Promise.all([
+          podsAPI.getLockers(),
+          podsAPI.listSessions(),
+          podsAPI.getStats(),
+        ]);
+        setLockers(podsRes.data);
+        setSessions(podSessionsRes.data);
+        setStats(podStatsRes.data.sessions);
+        setActivity(podStatsRes.data.recent_activity || []);
+        setApiService(podsAPI);
+        setIsPods(true);
+      } catch (err2) {
+        toast.error('Failed to load storage data');
+      }
     } finally { setLoading(false); }
   }, []);
 
@@ -51,24 +86,30 @@ export default function CloakMaintainerDashboard() {
         l.id === data.locker_id ? { ...l, status: data.status } : l
       ));
     });
+    socket.on('pod_update', (data) => {
+      setLockers(prev => prev.map(l =>
+        l.id === data.pod_id ? { ...l, status: data.status } : l
+      ));
+    });
     socket.on('session_completed', () => load());
     return () => {
       socket.off('locker_update');
+      socket.off('pod_update');
       socket.off('session_completed');
     };
   }, [load]);
 
   const handleOverride = async () => {
     try {
-      await cloakAPI.setLockerStatus(selectedLocker.id, { status: overrideStatus, reason: 'Maintainer override' });
-      toast.success(`Locker #${selectedLocker.locker_number} set to ${overrideStatus}`);
+      await apiService.setLockerStatus(selectedLocker.id, { status: overrideStatus, reason: 'Maintainer override' });
+      toast.success(`${isPods ? 'Pod' : 'Locker'} #${selectedLocker.locker_number} set to ${overrideStatus}`);
       setOverrideModal(false);
       load();
     } catch (err) { toast.error('Override failed'); }
   };
 
   const statCards = stats ? [
-    { icon: '🗄️', label: 'Total Lockers',      value: lockers.length,             color: 'var(--accent)',   bg: 'var(--accent-glow)' },
+    { icon: isPods ? '📦' : '🗄️', label: `Total ${isPods ? 'Pods' : 'Lockers'}`, value: lockers.length, color: 'var(--accent)', bg: 'var(--accent-glow)' },
     { icon: '🟢', label: 'Available',           value: lockers.filter(l => l.status === 'available').length,  color: '#16a34a', bg: '#dcfce7' },
     { icon: '🔵', label: 'Occupied',            value: lockers.filter(l => l.status === 'occupied').length,   color: '#2563eb', bg: '#dbeafe' },
     { icon: '🔄', label: 'Retrieval Queue',     value: stats.retrieval_pending,    color: '#7c3aed', bg: '#ede9fe' },
@@ -76,8 +117,8 @@ export default function CloakMaintainerDashboard() {
     { icon: '📥', label: 'Check-ins Today',     value: stats.check_ins_today,      color: 'var(--warning)', bg: 'var(--warning-glow)' },
   ] : [];
 
-  if (view === 'deposit')   return <CloakDeposit onDone={() => { setView('dashboard'); load(); }} />;
-  if (view === 'retrieval') return <CloakRetrieval sessions={sessions} onDone={() => { setView('dashboard'); load(); }} />;
+  if (view === 'deposit')   return <CloakDeposit onDone={() => { setView('dashboard'); load(); }} apiService={apiService} isPods={isPods} />;
+  if (view === 'retrieval') return <CloakRetrieval sessions={sessions} onDone={() => { setView('dashboard'); load(); }} apiService={apiService} isPods={isPods} />;
 
   return (
     <div className="app-layout">
@@ -86,8 +127,8 @@ export default function CloakMaintainerDashboard() {
         {/* Page header */}
         <div className="page-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
           <div>
-            <h2>🗄️ Cloak Room Dashboard</h2>
-            <p>Smart locker management with face recognition</p>
+            <h2>{isPods ? '📦 Pods Control Dashboard' : '🗄️ Locker Room Dashboard'}</h2>
+            <p>{isPods ? 'Smart secure pod management with face recognition' : 'Smart locker management with face recognition'}</p>
           </div>
           <div style={{ display: 'flex', gap: 10 }}>
             <button className="btn btn-outline btn-sm" id="btn-refresh-cr" onClick={load}>↻ Refresh</button>
@@ -119,7 +160,7 @@ export default function CloakMaintainerDashboard() {
             {/* Locker grid */}
             <div className="card" style={{ marginBottom: 24 }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
-                <h3>🗂️ Locker Grid</h3>
+                <h3>🗂️ {isPods ? 'Pod Grid' : 'Locker Grid'}</h3>
                 <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                   {Object.entries(STATUS_META).map(([k, m]) => (
                     <span key={k} style={{
@@ -141,7 +182,7 @@ export default function CloakMaintainerDashboard() {
                         setOverrideStatus(l.status);
                         setOverrideModal(true);
                       }}
-                      title={`Locker #${l.locker_number} — ${meta.label}`}
+                      title={`${isPods ? 'Pod' : 'Locker'} #${l.locker_number} — ${meta.label}`}
                     >
                       <div className="locker-icon">{meta.icon}</div>
                       <div className="locker-num">#{l.locker_number}</div>
@@ -193,10 +234,10 @@ export default function CloakMaintainerDashboard() {
                     <div key={i} className="cloak-activity-row">
                       <div className="cloak-activity-dot" />
                       <div style={{ flex: 1 }}>
-                        <div style={{ fontWeight: 600, fontSize: 13 }}>{a.action.replace(/_/g, ' ')}</div>
+                        <div style={{ fontWeight: 600, fontSize: 13 }}>{a.action.replace(/^(POD|CLOAK)_/g, '').replace(/_/g, ' ')}</div>
                         <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
                           {a.actor_name}
-                          {a.locker_number ? ` · Locker #${a.locker_number}` : ''}
+                          {a.locker_number ? ` · ${isPods ? 'Pod' : 'Locker'} #${a.locker_number}` : ''}
                         </div>
                       </div>
                       <div style={{ fontSize: 11, color: 'var(--text-muted)', textAlign: 'right', whiteSpace: 'nowrap' }}>
@@ -214,7 +255,7 @@ export default function CloakMaintainerDashboard() {
         {overrideModal && selectedLocker && (
           <div className="modal-overlay" onClick={() => setOverrideModal(false)}>
             <div className="modal" onClick={e => e.stopPropagation()}>
-              <h3>🔧 Override Locker #{selectedLocker.locker_number}</h3>
+              <h3>🔧 Override {isPods ? 'Pod' : 'Locker'} #{selectedLocker.locker_number}</h3>
               <p style={{ color: 'var(--text-secondary)', marginBottom: 18, fontSize: 14 }}>
                 Current: <strong>{selectedLocker.status}</strong>
               </p>

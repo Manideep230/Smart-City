@@ -49,10 +49,13 @@ def get_criminals():
         "crime": request.args.get("crime"),
         "date_from": request.args.get("date_from"),
         "date_to": request.args.get("date_to"),
-        "search": request.args.get("search")
+        "search": request.args.get("search"),
+        "is_missing_person": request.args.get("is_missing_person")
     }
-    # Remove None values
-    filters = {k: v for k, v in filters.items() if v}
+    filters = {k: v for k, v in filters.items() if v is not None and v != ''}
+    
+    if "is_missing_person" in filters:
+        filters["is_missing_person"] = filters["is_missing_person"].lower() == "true"
     
     criminals = get_all_criminals(db, filters if filters else None, skip=skip, limit=limit)
     return jsonify(criminals), 200
@@ -127,6 +130,35 @@ def create_criminal():
     data = request.get_json()
     if not data or not data.get("name"):
         return jsonify({"error": "Name is required"}), 400
+        
+    main_photo = data.get("main_photo", "")
+    if main_photo:
+        try:
+            import base64
+            import numpy as np
+            import cv2
+            from services.face_engine import detect_face, extract_face_embedding
+            
+            b64_data = main_photo
+            if ',' in b64_data:
+                b64_data = b64_data.split(',')[1]
+            img_data = base64.b64decode(b64_data)
+            np_arr = np.frombuffer(img_data, np.uint8)
+            frame = cv2.imdecode(np_arr, cv2.IMREAD_COLOR)
+            
+            if frame is not None:
+                bbox = detect_face(frame)
+                enc = extract_face_embedding(frame, bbox)
+                if enc:
+                    data["face_encodings"] = [enc]
+                    
+                    if bbox is not None:
+                        x, y, w, h = bbox
+                        cv2.rectangle(frame, (x, y), (x+w, y+h), (0, 255, 0), 2)
+                    _, buffer = cv2.imencode('.jpg', frame, [cv2.IMWRITE_JPEG_QUALITY, 70])
+                    data["captured_face_images"] = [base64.b64encode(buffer).decode('utf-8')]
+        except Exception as e:
+            print("Error processing main_photo face encoding:", e)
     
     from models.criminal import create_criminal as db_create
     
@@ -155,10 +187,10 @@ def capture_face(criminal_id):
     encodings, images, message = face_engine_instance.capture_face_encodings(
         feed_url=feed_url,
         frame_count=Config.FRAME_CAPTURE_COUNT,
-        min_encodings=Config.MIN_VALID_ENCODINGS
+        min_encodings=1
     )
     
-    if len(encodings) >= Config.MIN_VALID_ENCODINGS:
+    if len(encodings) >= 1:
         update_criminal_face_data(db, criminal_id, encodings, images)
         return jsonify({
             "success": True,
@@ -267,7 +299,7 @@ def process_frames(criminal_id):
         
     encodings, images, message = face_engine_instance.process_base64_frames(
         frames=frames,
-        min_encodings=Config.MIN_VALID_ENCODINGS
+        min_encodings=1
     )
     
     # None means AI library is not installed — return a friendly 200 so user can skip
@@ -279,7 +311,7 @@ def process_frames(criminal_id):
             "encoding_count": 0
         }), 200
     
-    if len(encodings) >= Config.MIN_VALID_ENCODINGS:
+    if len(encodings) >= 1:
         update_criminal_face_data(db, criminal_id, encodings, images)
         return jsonify({
             "success": True,

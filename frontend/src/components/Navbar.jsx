@@ -3,18 +3,27 @@ import {
   HiOutlineShieldCheck, HiOutlineUsers, HiOutlineCamera, HiOutlineBell, HiOutlineUserAdd,
   HiOutlineClipboardList, HiOutlineHome, HiOutlineCog, HiOutlineLogout, HiOutlineEye,
   HiOutlinePencil, HiOutlineVideoCamera, HiOutlineArchive, HiOutlineKey,
-  HiOutlineMoon, HiOutlineSun
+  HiOutlineMoon, HiOutlineSun, HiOutlineMap
 } from 'react-icons/hi';
 import { useTheme } from '../context/ThemeContext';
 
 
 const adminLinks = [
-  { to: '/admin',           icon: <HiOutlineHome />,        label: 'Dashboard' },
-  { to: '/admin/cloak-room', icon: <HiOutlineArchive />,    label: 'Cloak Room' },
+  { to: '/admin',                   icon: <HiOutlineHome />,        label: 'Home Dashboard' },
+  { to: '/admin/map',               icon: <HiOutlineMap />,         label: 'Operational Map' },
+  { to: '/admin/criminals',         icon: <HiOutlineUsers />,       label: 'Criminal Control' },
+  { to: '/admin/missing-persons',   icon: <HiOutlineUsers />,       label: 'Missing Persons' },
+  { to: '/admin/camera-monitor',    icon: <HiOutlineCamera />,      label: 'Monitoring Center' },
+  { to: '/admin/locker-room',       icon: <HiOutlineArchive />,     label: 'Locker Room' },
+  { to: '/admin/pods-control',      icon: <HiOutlineKey />,         label: 'Pods Control' },
+  { to: '/admin/sightings',         icon: <HiOutlineEye />,         label: 'Audit Logs' },
+  { to: '/admin/database',          icon: <HiOutlineClipboardList />, label: 'Database Manager' },
 ];
 
 const officerLinks = [
   { to: '/officer',                   icon: <HiOutlineHome />,          label: 'Dashboard' },
+  { to: '/officer/missing-persons',   icon: <HiOutlineUsers />,         label: 'Missing Persons' },
+  { to: '/officer/register-missing',  icon: <HiOutlineUserAdd />,       label: 'Register Missing' },
   { to: '/officer/register-criminal', icon: <HiOutlineUserAdd />,       label: 'Register Criminal' },
   { to: '/officer/update-status',     icon: <HiOutlinePencil />,        label: 'Update Status' },
   { to: '/officer/criminals',         icon: <HiOutlineUsers />,         label: 'Criminals List' },
@@ -49,9 +58,9 @@ export default function Navbar() {
   if (role === 'admin') {
     links        = adminLinks;
     sectionTitle = 'Admin Panel';
-  } else if (role === 'cloak_maintainer') {
+  } else if (role === 'cloak_maintainer' || role === 'pod_maintainer') {
     links        = cloakLinks;
-    sectionTitle = 'Cloak Room';
+    sectionTitle = role === 'pod_maintainer' ? 'Pod Control' : 'Locker Room';
   } else {
     links        = officerLinks;
     sectionTitle = 'Officer Panel';
@@ -61,9 +70,9 @@ export default function Navbar() {
     <aside className="sidebar">
       <div className="sidebar-logo">
         <div className="logo-icon">
-          {role === 'cloak_maintainer' ? '🗄️' : '🛡️'}
+          {role === 'cloak_maintainer' || role === 'pod_maintainer' ? '🗄️' : '🛡️'}
         </div>
-        <h1>{role === 'cloak_maintainer' ? 'CloakRoom' : 'CriminalWatch'}</h1>
+        <h1>{role === 'pod_maintainer' ? 'PodRoom' : role === 'cloak_maintainer' ? 'LockerRoom' : 'Smart City'}</h1>
       </div>
 
       <nav className="sidebar-nav">
@@ -87,7 +96,7 @@ export default function Navbar() {
         <div className="user-info">
           <div className="user-name">{user.name || 'User'}</div>
           <div className="user-role">
-            {role === 'cloak_maintainer' ? 'Cloak Maintainer' : role || 'unknown'}
+            {role === 'cloak_maintainer' ? 'Locker Maintainer' : role === 'pod_maintainer' ? 'Pod Maintainer' : role || 'unknown'}
           </div>
         </div>
         <button

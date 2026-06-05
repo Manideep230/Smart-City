@@ -5,6 +5,51 @@ import Navbar from '../components/Navbar';
 import { toast } from 'react-toastify';
 import { HiOutlineSearch, HiOutlineTrash } from 'react-icons/hi';
 
+/** Safely renders a base64 mugshot with MIME-type auto-detection and clean fallback */
+function PhotoCard({ photo, label, labelColor = 'rgba(220,38,38,0.95)' }) {
+  const [broken, setBroken] = useState(false);
+
+  // Reset broken state when photo changes
+  useEffect(() => { setBroken(false); }, [photo]);
+
+  const getSrc = (b64) => {
+    if (!b64) return null;
+    if (b64.startsWith('data:')) return b64;
+    // Auto-detect MIME type from magic bytes
+    if (b64.startsWith('/9j/')) return `data:image/jpeg;base64,${b64}`;
+    if (b64.startsWith('iVBOR')) return `data:image/png;base64,${b64}`;
+    if (b64.startsWith('UklGR')) return `data:image/webp;base64,${b64}`;
+    return `data:image/jpeg;base64,${b64}`; // fallback
+  };
+
+  const src = getSrc(photo);
+
+  return (
+    <>
+      {src && !broken ? (
+        <img
+          src={src}
+          alt={label}
+          style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
+          onError={() => setBroken(true)}
+        />
+      ) : (
+        <div style={{
+          width: '100%', height: '100%',
+          display: 'flex', alignItems: 'center', justifyContent: 'center',
+          fontSize: '38px', background: 'var(--bg-secondary)'
+        }}>👤</div>
+      )}
+      <span style={{
+        position: 'absolute', bottom: '4px', left: '4px',
+        background: labelColor, color: '#fff',
+        fontSize: '8px', fontWeight: 700, padding: '2px 6px',
+        borderRadius: '4px', textTransform: 'uppercase', letterSpacing: '0.5px'
+      }}>{label}</span>
+    </>
+  );
+}
+
 export default function CriminalsList() {
   const [criminals, setCriminals] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -52,6 +97,11 @@ export default function CriminalsList() {
     setConfirmDeleteId(null);
   };
 
+  const handleRowClick = (id) => {
+    const isAdmin = window.location.pathname.startsWith('/admin');
+    navigate(isAdmin ? `/admin/criminals/${id}` : `/officer/criminals/${id}`);
+  };
+
   return (
     <div className="app-layout">
       <Navbar />
@@ -72,52 +122,121 @@ export default function CriminalsList() {
         </div>
 
         {loading ? <div className="loading-screen"><div className="spinner" /><p>Loading...</p></div> : (
-          <div className="table-container">
-            <table className="data-table">
-              <thead><tr><th>Photo</th><th>Name</th><th>Crimes</th><th>Status</th><th>Entry Date</th><th>Exit Date</th><th style={{ width: '130px' }}>Action</th></tr></thead>
-              <tbody>
-                {criminals.map(c => (
-                  <tr key={c.id} className="clickable" onClick={() => navigate(`/officer/criminals/${c.id}`)}>
-                    <td>{c.main_photo ? <img src={`data:image/jpeg;base64,${c.main_photo}`} className="criminal-photo" alt="" /> : <div className="criminal-photo" style={{ background: 'var(--bg-input)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>👤</div>}</td>
-                    <td style={{ fontWeight: 600 }}>{c.name}</td>
-                    <td style={{ color: 'var(--text-secondary)', fontSize: '13px' }}>{(c.crimes || []).join(', ') || '—'}</td>
-                    <td><span className={`badge badge-${c.status}`}>{c.status?.replace('_', ' ')}</span></td>
-                    <td style={{ fontSize: '13px' }}>{c.date_of_entry || '—'}</td>
-                    <td style={{ fontSize: '13px' }}>{c.date_of_exit || '—'}</td>
-                    <td onClick={e => e.stopPropagation()}>
-                      {confirmDeleteId === c.id ? (
-                        <div style={{ display: 'flex', gap: '4px', alignItems: 'center' }}>
-                          <button
-                            className="btn btn-danger btn-sm"
-                            style={{ fontSize: '11px', padding: '4px 8px' }}
+          <div className="grid-3" style={{ marginTop: '20px' }}>
+            {criminals.map(c => (
+              <div 
+                key={c.id} 
+                className="card"
+                style={{ 
+                  display: 'flex', 
+                  gap: '16px', 
+                  padding: '16px', 
+                  cursor: 'pointer',
+                  alignItems: 'stretch'
+                }}
+                onClick={() => handleRowClick(c.id)}
+              >
+                <div style={{ display: 'flex', gap: '8px', flexShrink: 0 }}>
+                  <div style={{ position: 'relative', width: '96px', height: '128px', borderRadius: '8px', overflow: 'hidden', flexShrink: 0, background: 'var(--bg-secondary)', border: '1px solid var(--border)' }}>
+                    <PhotoCard photo={c.main_photo} label="MUGSHOT" labelColor="rgba(220,38,38,0.95)" />
+                  </div>
+                </div>
+                <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
+                  <div>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '4px' }}>
+                      <div style={{ minWidth: 0, flex: 1 }}>
+                        <h3 style={{ 
+                          fontSize: '15px', 
+                          fontWeight: '700', 
+                          color: 'var(--text-primary)', 
+                          margin: 0, 
+                          textOverflow: 'ellipsis', 
+                          overflow: 'hidden', 
+                          whiteSpace: 'nowrap' 
+                        }}>{c.name}</h3>
+                        <p style={{ 
+                          fontSize: '11px', 
+                          color: 'var(--danger)', 
+                          fontFamily: 'monospace', 
+                          margin: '2px 0 0 0', 
+                          textOverflow: 'ellipsis', 
+                          overflow: 'hidden', 
+                          whiteSpace: 'nowrap' 
+                        }}>{c.person_id || `ID: ${c.id}`}</p>
+                      </div>
+                      <div onClick={e => e.stopPropagation()}>
+                        {confirmDeleteId === c.id ? (
+                          <div style={{ display: 'flex', gap: '4px', alignItems: 'center' }}>
+                            <button
+                              className="btn btn-danger btn-sm"
+                              style={{ fontSize: '10px', padding: '2px 6px' }}
+                              onClick={(e) => handleDelete(e, c.id)}
+                              disabled={deleting}
+                            >
+                              Confirm
+                            </button>
+                            <button
+                              className="btn btn-outline btn-sm"
+                              style={{ fontSize: '10px', padding: '2px 6px' }}
+                              onClick={(e) => cancelDelete(e, c.id)}
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        ) : (
+                          <button 
                             onClick={(e) => handleDelete(e, c.id)}
-                            disabled={deleting}
+                            style={{ 
+                              color: 'var(--text-muted)', 
+                              background: 'transparent', 
+                              border: 'none', 
+                              cursor: 'pointer', 
+                              padding: '4px',
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'center'
+                            }}
+                            title="Delete"
                           >
-                            {deleting ? '...' : 'Confirm'}
+                            <HiOutlineTrash style={{ width: '16px', height: '16px' }} />
                           </button>
-                          <button
-                            className="btn btn-outline btn-sm"
-                            style={{ fontSize: '11px', padding: '4px 8px' }}
-                            onClick={(e) => cancelDelete(e, c.id)}
-                          >
-                            Cancel
-                          </button>
-                        </div>
-                      ) : (
-                        <button
-                          className="btn btn-outline btn-sm"
-                          style={{ color: 'var(--danger)', borderColor: 'var(--danger)', fontSize: '12px' }}
-                          onClick={(e) => handleDelete(e, c.id)}
-                        >
-                          <HiOutlineTrash /> Delete
-                        </button>
-                      )}
-                    </td>
-                  </tr>
-                ))}
-                {criminals.length === 0 && <tr><td colSpan={7}><div className="empty-state"><div className="empty-icon">📂</div><p>No criminals found</p></div></td></tr>}
-              </tbody>
-            </table>
+                        )}
+                      </div>
+                    </div>
+                    
+                    <div style={{ marginTop: '8px', fontSize: '12px', color: 'var(--text-secondary)' }}>
+                      <div style={{ fontWeight: '600', color: 'var(--danger)', textOverflow: 'ellipsis', overflow: 'hidden', whiteSpace: 'nowrap' }} title={(c.crimes || []).join(', ')}>
+                        Crimes: {(c.crimes || []).join(', ') || 'None specified'}
+                      </div>
+                      <span className={`badge badge-${c.status}`} style={{ marginTop: '8px', display: 'inline-block' }}>
+                        {c.status?.replace('_', ' ').toUpperCase()}
+                      </span>
+                    </div>
+                  </div>
+                  
+                  <div style={{ 
+                    fontSize: '10px', 
+                    color: 'var(--text-muted)', 
+                    fontFamily: 'monospace', 
+                    marginTop: '8px', 
+                    borderTop: '1px solid var(--border)', 
+                    paddingTop: '8px', 
+                    display: 'flex', 
+                    justifyContent: 'space-between', 
+                    alignItems: 'center' 
+                  }}>
+                    <span>{c.date_of_entry || 'No entry date'}</span>
+                    <span className="badge badge-in_jail" style={{ fontSize: '8px', padding: '2px 6px' }}>Indexed</span>
+                  </div>
+                </div>
+              </div>
+            ))}
+            {criminals.length === 0 && (
+              <div className="empty-state" style={{ gridColumn: '1 / -1', padding: '40px 0' }}>
+                <div className="empty-icon" style={{ fontSize: '2rem', marginBottom: '10px' }}>📂</div>
+                <p>No criminals found</p>
+              </div>
+            )}
           </div>
         )}
       </main>

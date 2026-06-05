@@ -20,6 +20,12 @@ app.config['SECRET_KEY'] = Config.JWT_SECRET_KEY
 # CORS
 CORS(app, origins=Config.CORS_ORIGINS, supports_credentials=True)
 
+
+@app.before_request
+def handle_options_preflight():
+    if request.method == 'OPTIONS':
+        return jsonify({}), 200
+
 # Socket.IO
 socketio = SocketIO(app, cors_allowed_origins="*", async_mode="threading")
 
@@ -46,7 +52,7 @@ API_URL = '/api/swagger.json'
 swaggerui_blueprint = get_swaggerui_blueprint(
     SWAGGER_URL,
     API_URL,
-    config={'app_name': "CriminalWatch API"}
+    config={'app_name': "Smart City API"}
 )
 app.register_blueprint(swaggerui_blueprint, url_prefix=SWAGGER_URL)
 
@@ -57,10 +63,10 @@ def swagger_spec():
     spec = {
         "openapi": "3.0.0",
         "info": {
-            "title": "CriminalWatch API",
-            "description": "Criminal Surveillance & Face Recognition System API",
+            "title": "Smart City API",
+            "description": "Smart City Surveillance & Face Recognition System API",
             "version": "1.0.0",
-            "contact": {"name": "CriminalWatch Team"}
+            "contact": {"name": "Smart City Team"}
         },
         "servers": [
             {"url": request.host_url.rstrip('/'), "description": "Current Server Environment"},
@@ -535,11 +541,1108 @@ def swagger_spec():
                     "summary": "Locker room audit trail logs",
                     "description": "**Role Required: Admin**\nAuditable logs for tracking deposits, locker open events, and retrievals.",
                     "security": [{"BearerAuth": []}],
+                    "parameters": [
+                        {"name": "session_id", "in": "query", "schema": {"type": "string"}},
+                        {"name": "locker_id", "in": "query", "schema": {"type": "string"}},
+                        {"name": "limit", "in": "query", "schema": {"type": "integer", "default": 100}}
+                    ],
                     "responses": {"200": {"description": "Audit logs"}}
+                }
+            },
+            "/api/cloak/sessions/{session_id}/open-locker": {
+                "post": {
+                    "tags": ["Cloak Room"],
+                    "summary": "Trigger locker open (maintainer approved)",
+                    "description": "**Role Required: Cloak Maintainer, Admin**\nApproves and triggers a virtual locker open command after identity is verified.",
+                    "security": [{"BearerAuth": []}],
+                    "parameters": [{"name": "session_id", "in": "path", "required": True, "schema": {"type": "string"}}],
+                    "responses": {"200": {"description": "Locker open triggered"}}
+                }
+            },
+            "/api/cloak/sessions/{session_id}/complete": {
+                "post": {
+                    "tags": ["Cloak Room"],
+                    "summary": "Complete session and release locker",
+                    "description": "**Role Required: Cloak Maintainer, Admin**\nMarks session as completed, releases locker, and deletes biometric data (GDPR minimisation).",
+                    "security": [{"BearerAuth": []}],
+                    "parameters": [{"name": "session_id", "in": "path", "required": True, "schema": {"type": "string"}}],
+                    "requestBody": {
+                        "content": {"application/json": {"schema": {"type": "object", "properties": {"notes": {"type": "string"}}}}}
+                    },
+                    "responses": {"200": {"description": "Session completed, locker released"}}
+                }
+            },
+            "/api/cloak/sessions/{session_id}/cancel": {
+                "post": {
+                    "tags": ["Cloak Room"],
+                    "summary": "Admin: force-cancel a session",
+                    "description": "**Role Required: Admin**\nForce-cancels an active session and releases the locker.",
+                    "security": [{"BearerAuth": []}],
+                    "parameters": [{"name": "session_id", "in": "path", "required": True, "schema": {"type": "string"}}],
+                    "requestBody": {
+                        "content": {"application/json": {"schema": {"type": "object", "properties": {"reason": {"type": "string"}}}}}
+                    },
+                    "responses": {"200": {"description": "Session cancelled"}}
+                }
+            },
+            "/api/cloak/lockers": {
+                "get": {
+                    "tags": ["Cloak Room"],
+                    "summary": "Get all lockers with occupancy status",
+                    "description": "**Role Required: Admin, Cloak Maintainer**\nReturns all registered lockers and their current status (available/reserved/occupied).",
+                    "security": [{"BearerAuth": []}],
+                    "responses": {"200": {"description": "List of lockers"}}
+                }
+            },
+            "/api/cloak/maintainers": {
+                "get": {
+                    "tags": ["Cloak Room"],
+                    "summary": "Get all cloak room maintainers",
+                    "description": "**Role Required: Admin**\nReturns all registered cloak room maintainer accounts.",
+                    "security": [{"BearerAuth": []}],
+                    "responses": {"200": {"description": "List of maintainers"}}
+                },
+                "post": {
+                    "tags": ["Cloak Room"],
+                    "summary": "Create a new cloak room maintainer",
+                    "description": "**Role Required: Admin**\nCreates a cloak maintainer account with locker access privileges.",
+                    "security": [{"BearerAuth": []}],
+                    "requestBody": {
+                        "required": True,
+                        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RegisterUserRequest"}}}
+                    },
+                    "responses": {"201": {"description": "Maintainer created"}}
+                }
+            },
+            "/api/criminals/": {
+                "get": {
+                    "tags": ["Missing Persons"],
+                    "summary": "Get all missing persons",
+                    "description": "**Role Required: Admin, Policeman**\nFilter `is_missing_person=true` to list only missing persons. Returns all registration details and face encoding status.",
+                    "security": [{"BearerAuth": []}],
+                    "parameters": [
+                        {"name": "is_missing_person", "in": "query", "required": True, "schema": {"type": "boolean", "example": True}},
+                        {"name": "status", "in": "query", "schema": {"type": "string", "enum": ["missing", "found", "deceased"]}},
+                        {"name": "search", "in": "query", "schema": {"type": "string"}},
+                        {"name": "skip", "in": "query", "schema": {"type": "integer", "default": 0}},
+                        {"name": "limit", "in": "query", "schema": {"type": "integer", "default": 20}}
+                    ],
+                    "responses": {
+                        "200": {"description": "List of missing persons", "content": {"application/json": {"schema": {"type": "array", "items": {"$ref": "#/components/schemas/MissingPerson"}}}}}
+                    }
+                },
+                "post": {
+                    "tags": ["Missing Persons"],
+                    "summary": "Register a missing person",
+                    "description": "**Role Required: Admin, Policeman**\nRegisters a new missing person report with photo and contact information.",
+                    "security": [{"BearerAuth": []}],
+                    "requestBody": {
+                        "required": True,
+                        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RegisterMissingPersonRequest"}}}
+                    },
+                    "responses": {"201": {"description": "Missing person registered"}}
+                }
+            },
+            "/api/criminals/{person_id}/process-frames": {
+                "post": {
+                    "tags": ["Missing Persons", "Criminals"],
+                    "summary": "Upload face images for a person (criminal or missing)",
+                    "description": "**Role Required: Admin, Policeman**\nAccepts base64-encoded webcam frames, extracts ArcFace embeddings, and stores them for surveillance matching.",
+                    "security": [{"BearerAuth": []}],
+                    "parameters": [{"name": "person_id", "in": "path", "required": True, "schema": {"type": "string"}}],
+                    "requestBody": {
+                        "required": True,
+                        "content": {"application/json": {"schema": {
+                            "type": "object",
+                            "properties": {
+                                "frames": {"type": "array", "items": {"type": "string"}, "description": "Array of base64 JPEG frames"},
+                                "photo_b64": {"type": "string", "description": "Optional single photo as base64 to use as main_photo"}
+                            }
+                        }}}
+                    },
+                    "responses": {
+                        "200": {"description": "Face encodings processed successfully"},
+                        "422": {"description": "Insufficient face data in provided frames"}
+                    }
+                }
+            },
+            "/api/mobile-camera/session": {
+                "post": {
+                    "tags": ["Mobile Live Stream"],
+                    "summary": "Register mobile camera session",
+                    "description": "**Role Required: Admin, Policeman**\nRegisters the mobile device as a live surveillance node. Creates or updates a camera entry in the database with live GPS coordinates.",
+                    "security": [{"BearerAuth": []}],
+                    "requestBody": {
+                        "required": True,
+                        "content": {"application/json": {"schema": {
+                            "type": "object",
+                            "required": ["camera_name"],
+                            "properties": {
+                                "camera_name": {"type": "string", "example": "North Gate Mobile"},
+                                "lat": {"type": "number", "example": 17.3850},
+                                "lng": {"type": "number", "example": 78.4867}
+                            }
+                        }}}
+                    },
+                    "responses": {
+                        "200": {"description": "Session started", "content": {"application/json": {"schema": {
+                            "type": "object",
+                            "properties": {
+                                "message": {"type": "string"},
+                                "camera_id": {"type": "string"}
+                            }
+                        }}}},
+                        "400": {"description": "camera_name required"},
+                        "403": {"description": "Insufficient role"}
+                    }
+                }
+            },
+            "/api/mobile-camera/stop": {
+                "post": {
+                    "tags": ["Mobile Live Stream"],
+                    "summary": "Stop mobile camera session",
+                    "description": "**Role Required: Admin, Policeman**\nMarks the mobile camera node as offline and stops location broadcasting.",
+                    "security": [{"BearerAuth": []}],
+                    "requestBody": {
+                        "required": True,
+                        "content": {"application/json": {"schema": {
+                            "type": "object",
+                            "required": ["camera_id"],
+                            "properties": {
+                                "camera_id": {"type": "string", "example": "64a1b2c3d4e5f6a7b8c9d0e1"}
+                            }
+                        }}}
+                    },
+                    "responses": {
+                        "200": {"description": "Session stopped"},
+                        "400": {"description": "camera_id required"}
+                    }
+                }
+            },
+            "/api/mobile-camera/process-frame": {
+                "post": {
+                    "tags": ["Mobile Live Stream"],
+                    "summary": "Submit a live frame for face recognition",
+                    "description": "**Role Required: Admin, Policeman**\nAccepts a single base64-encoded JPEG frame from the mobile browser stream, runs ArcFace embedding extraction, searches for criminal/missing person matches via Milvus, and emits Socket.IO alerts on detection.",
+                    "security": [{"BearerAuth": []}],
+                    "requestBody": {
+                        "required": True,
+                        "content": {"application/json": {"schema": {
+                            "type": "object",
+                            "required": ["frame"],
+                            "properties": {
+                                "frame": {"type": "string", "description": "Base64-encoded JPEG frame (data URI or raw base64)"},
+                                "camera_id": {"type": "string", "description": "Camera session ID from /session endpoint"},
+                                "location": {"type": "string", "example": "North Gate Mobile"}
+                            }
+                        }}}
+                    },
+                    "responses": {
+                        "200": {"description": "Recognition result", "content": {"application/json": {"schema": {
+                            "type": "object",
+                            "properties": {
+                                "matches": {
+                                    "type": "array",
+                                    "items": {
+                                        "type": "object",
+                                        "properties": {
+                                            "name": {"type": "string"},
+                                            "criminal_id": {"type": "string"},
+                                            "similarity": {"type": "number", "description": "0.0-1.0 similarity score"},
+                                            "location": {"type": "string"}
+                                        }
+                                    }
+                                },
+                                "error": {"type": "string", "description": "Non-fatal error description if frame decode fails"}
+                            }
+                        }}}},
+                        "400": {"description": "No frame provided"}
+                    }
                 }
             }
         }
     }
+    # Append MissingPerson schema
+    spec["components"]["schemas"]["MissingPerson"] = {
+        "type": "object",
+        "properties": {
+            "id": {"type": "string"},
+            "name": {"type": "string"},
+            "age": {"type": "integer"},
+            "gender": {"type": "string"},
+            "last_seen_location": {"type": "string"},
+            "last_seen_date": {"type": "string", "format": "date"},
+            "contact_name": {"type": "string"},
+            "contact_phone": {"type": "string"},
+            "description": {"type": "string"},
+            "status": {"type": "string", "enum": ["missing", "found", "deceased"]},
+            "main_photo": {"type": "string", "description": "Base64 encoded image"},
+            "encoding_count": {"type": "integer"},
+            "is_missing_person": {"type": "boolean", "example": True},
+            "registered_by": {"type": "string"},
+            "created_at": {"type": "string", "format": "date-time"}
+        }
+    }
+    spec["components"]["schemas"]["RegisterMissingPersonRequest"] = {
+        "type": "object",
+        "required": ["name"],
+        "properties": {
+            "name": {"type": "string", "example": "Ravi Kumar"},
+            "age": {"type": "integer", "example": 25},
+            "gender": {"type": "string", "example": "Male"},
+            "last_seen_location": {"type": "string", "example": "Hyderabad, Near Tank Bund"},
+            "last_seen_date": {"type": "string", "example": "2024-05-20"},
+            "contact_name": {"type": "string", "example": "Sunita Kumar"},
+            "contact_phone": {"type": "string", "example": "9876543210"},
+            "description": {"type": "string", "example": "Height 5'9\", wearing blue jeans"},
+            "main_photo": {"type": "string", "description": "Base64 encoded photo"},
+            "is_missing_person": {"type": "boolean", "default": True}
+        }
+    }
+
+    # ─── New Schemas ───
+    spec["components"]["schemas"]["IoTDevice"] = {
+        "type": "object",
+        "properties": {
+            "id": {"type": "string"},
+            "device_type": {"type": "string", "enum": ["locker", "pod"]},
+            "device_code": {"type": "string", "example": "4148282931734900"},
+            "sim_code": {"type": "string", "example": "0594224729970"},
+            "solenoid_lock": {"type": "integer", "enum": [0, 1]},
+            "status": {"type": "string", "enum": ["active", "inactive"]},
+            "created_by": {"type": "string"},
+            "created_at": {"type": "string", "format": "date-time"},
+            "device_url": {"type": "string", "example": "https://www.smartcity.com/device/4148282931734900/0594224729970"}
+        }
+    }
+    spec["components"]["schemas"]["CreateDevicesRequest"] = {
+        "type": "object",
+        "required": ["count", "solenoid_lock"],
+        "properties": {
+            "count": {"type": "integer", "example": 10},
+            "solenoid_lock": {"type": "integer", "enum": [0, 1], "example": 0}
+        }
+    }
+    spec["components"]["schemas"]["DatabaseStats"] = {
+        "type": "object",
+        "properties": {
+            "criminals": {"type": "integer"},
+            "sightings": {"type": "integer"},
+            "users": {"type": "integer"},
+            "lockers": {"type": "integer"},
+            "cloak_sessions": {"type": "integer"},
+            "cloak_audit_log": {"type": "integer"},
+            "pods": {"type": "integer"},
+            "pod_sessions": {"type": "integer"},
+            "pod_audit_log": {"type": "integer"}
+        }
+    }
+
+    # ─── DB Admin Endpoints ───
+    spec["paths"]["/api/db-admin/stats"] = {
+        "get": {
+            "tags": ["Database Admin"],
+            "summary": "Retrieve database statistics",
+            "description": "**Role Required: Admin**\nReturns counts of all collections including criminals, sightings, users, lockers, and pods.",
+            "security": [{"BearerAuth": []}],
+            "responses": {
+                "200": {"description": "Stats object", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/DatabaseStats"}}}}
+            }
+        }
+    }
+    spec["paths"]["/api/db-admin/export"] = {
+        "get": {
+            "tags": ["Database Admin"],
+            "summary": "Export full database dump",
+            "description": "**Role Required: Admin**\nGenerates and downloads a complete serialized JSON backup of all collections.",
+            "security": [{"BearerAuth": []}],
+            "responses": {
+                "200": {"description": "JSON database export"}
+            }
+        }
+    }
+    spec["paths"]["/api/db-admin/import"] = {
+        "post": {
+            "tags": ["Database Admin"],
+            "summary": "Restore database from backup dump",
+            "description": "**Role Required: Admin**\nImports a JSON backup payload, overwriting existing collections and re-indexing faces in Milvus.",
+            "security": [{"BearerAuth": []}],
+            "requestBody": {
+                "required": True,
+                "content": {"application/json": {"schema": {"type": "object"}}}
+            },
+            "responses": {
+                "200": {"description": "Restore successful"},
+                "500": {"description": "Failed to parse and restore"}
+            }
+        }
+    }
+    spec["paths"]["/api/db-admin/clear-sightings"] = {
+        "post": {
+            "tags": ["Database Admin"],
+            "summary": "Clear sightings log history",
+            "description": "**Role Required: Admin**\nWipes all biometric match history records from the sightings collection.",
+            "security": [{"BearerAuth": []}],
+            "responses": {
+                "200": {"description": "Sightings cleared"}
+            }
+        }
+    }
+    spec["paths"]["/api/db-admin/clear-cloakroom"] = {
+        "post": {
+            "tags": ["Database Admin"],
+            "summary": "Wipe all cloakroom and pod sessions",
+            "description": "**Role Required: Admin**\nDestructively purges all locker and pod storage sessions, audit logs, and resets locker/pod cabin availability status.",
+            "security": [{"BearerAuth": []}],
+            "responses": {
+                "200": {"description": "Wipe completed"}
+            }
+        }
+    }
+    spec["paths"]["/api/db-admin/reindex-milvus"] = {
+        "post": {
+            "tags": ["Database Admin"],
+            "summary": "Rebuild Milvus biometric vector index",
+            "description": "**Role Required: Admin**\nClears and re-inserts all registered face embeddings from MongoDB into the Milvus simulator.",
+            "security": [{"BearerAuth": []}],
+            "responses": {
+                "200": {"description": "Reindexing completed"}
+            }
+        }
+    }
+    spec["paths"]["/api/db-admin/users"] = {
+        "get": {
+            "tags": ["Database Admin"],
+            "summary": "List all system users",
+            "description": "**Role Required: Admin**\nRetrieves non-sensitive details of registered users with support for role, activity status, and search filters.",
+            "security": [{"BearerAuth": []}],
+            "parameters": [
+                {"name": "role", "in": "query", "schema": {"type": "string"}, "description": "Filter by user role (admin, policeman, cloak_maintainer)"},
+                {"name": "status", "in": "query", "schema": {"type": "string"}, "description": "Filter by activity status (active, inactive)"},
+                {"name": "search", "in": "query", "schema": {"type": "string"}, "description": "Search by name or email (regex match)"}
+            ],
+            "responses": {
+                "200": {
+                    "description": "Array of serialized users",
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "array",
+                                "items": {
+                                    "type": "object",
+                                    "properties": {
+                                        "id": {"type": "string"},
+                                        "name": {"type": "string"},
+                                        "email": {"type": "string"},
+                                        "role": {"type": "string"},
+                                        "is_active": {"type": "boolean"},
+                                        "phone": {"type": "string"},
+                                        "password_hash": {"type": "string", "description": "Bcrypt password hash string"}
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    spec["paths"]["/api/db-admin/users/{user_id}/reset-password"] = {
+        "post": {
+            "tags": ["Database Admin"],
+            "summary": "Administrative user password reset",
+            "description": "**Role Required: Admin**\nAllows an administrator to securely set a new password for any user. The password is encrypted immediately using bcrypt.",
+            "security": [{"BearerAuth": []}],
+            "parameters": [
+                {"name": "user_id", "in": "path", "required": True, "schema": {"type": "string"}, "description": "Unique identifier of the user"}
+            ],
+            "requestBody": {
+                "required": True,
+                "content": {
+                    "application/json": {
+                        "schema": {
+                            "type": "object",
+                            "required": ["new_password"],
+                            "properties": {
+                                "new_password": {"type": "string", "minLength": 6, "example": "newsecurepass123"}
+                            }
+                        }
+                    }
+                }
+            },
+            "responses": {
+                "200": {"description": "Password reset successfully"},
+                "400": {"description": "Password too short or missing"},
+                "404": {"description": "User not found"}
+            }
+        }
+    }
+
+    # ─── Device Provisioning Endpoints ───
+    spec["paths"]["/api/cloak/devices"] = {
+        "get": {
+            "tags": ["Cloak Room Devices"],
+            "summary": "List provisioned locker IoT devices",
+            "description": "**Role Required: Admin**\nRetrieves credentials and activation status for all ESP32-S3 locker devices.",
+            "security": [{"BearerAuth": []}],
+            "responses": {
+                "200": {"description": "List of devices", "content": {"application/json": {"schema": {"type": "array", "items": {"$ref": "#/components/schemas/IoTDevice"}}}}}
+            }
+        },
+        "post": {
+            "tags": ["Cloak Room Devices"],
+            "summary": "Bulk create locker IoT device credentials",
+            "description": "**Role Required: Admin**\nGenerates up to 10,000 unique unique device codes, SIM codes, QR URLs, and inserts them into the shared namespace database.",
+            "security": [{"BearerAuth": []}],
+            "requestBody": {
+                "required": True,
+                "content": {"application/json": {"schema": {"$ref": "#/components/schemas/CreateDevicesRequest"}}}
+            },
+            "responses": {
+                "201": {"description": "Devices created", "content": {"application/json": {"schema": {"type": "object", "properties": {"message": {"type": "string"}, "devices": {"type": "array", "items": {"$ref": "#/components/schemas/IoTDevice"}}}}}}}
+            }
+        }
+    }
+    spec["paths"]["/api/cloak/devices/{device_id}/status"] = {
+        "put": {
+            "tags": ["Cloak Room Devices"],
+            "summary": "Update locker IoT device status",
+            "description": "**Role Required: Admin**\nActivates or inactivates a specific locker IoT device.",
+            "security": [{"BearerAuth": []}],
+            "parameters": [{"name": "device_id", "in": "path", "required": True, "schema": {"type": "string"}}],
+            "requestBody": {
+                "required": True,
+                "content": {"application/json": {"schema": {"type": "object", "properties": {"status": {"type": "string", "enum": ["active", "inactive"]}}}}}
+            },
+            "responses": {
+                "200": {"description": "Status updated"}
+            }
+        }
+    }
+    
+    spec["paths"]["/api/pods/devices"] = {
+        "get": {
+            "tags": ["Pod Devices"],
+            "summary": "List provisioned pod IoT devices",
+            "description": "**Role Required: Admin**\nRetrieves credentials and activation status for all ESP32-S3 pod devices.",
+            "security": [{"BearerAuth": []}],
+            "responses": {
+                "200": {"description": "List of devices", "content": {"application/json": {"schema": {"type": "array", "items": {"$ref": "#/components/schemas/IoTDevice"}}}}}
+            }
+        },
+        "post": {
+            "tags": ["Pod Devices"],
+            "summary": "Bulk create pod IoT device credentials",
+            "description": "**Role Required: Admin**\nGenerates up to 10,000 unique unique device codes, SIM codes, QR URLs, and inserts them into the shared namespace database.",
+            "security": [{"BearerAuth": []}],
+            "requestBody": {
+                "required": True,
+                "content": {"application/json": {"schema": {"$ref": "#/components/schemas/CreateDevicesRequest"}}}
+            },
+            "responses": {
+                "201": {"description": "Devices created", "content": {"application/json": {"schema": {"type": "object", "properties": {"message": {"type": "string"}, "devices": {"type": "array", "items": {"$ref": "#/components/schemas/IoTDevice"}}}}}}}
+            }
+        }
+    }
+    spec["paths"]["/api/pods/devices/{device_id}/status"] = {
+        "put": {
+            "tags": ["Pod Devices"],
+            "summary": "Update pod IoT device status",
+            "description": "**Role Required: Admin**\nActivates or inactivates a specific pod IoT device.",
+            "security": [{"BearerAuth": []}],
+            "parameters": [{"name": "device_id", "in": "path", "required": True, "schema": {"type": "string"}}],
+            "requestBody": {
+                "required": True,
+                "content": {"application/json": {"schema": {"type": "object", "properties": {"status": {"type": "string", "enum": ["active", "inactive"]}}}}}
+            },
+            "responses": {
+                "200": {"description": "Status updated"}
+            }
+        }
+    }
+
+    # ─── Pods Management Endpoints ───
+    spec["paths"]["/api/pods/maintainers"] = {
+        "get": {
+            "tags": ["Pod Room"],
+            "summary": "List all pod maintainers",
+            "description": "**Role Required: Admin**\nReturns list of registered cloak_maintainer accounts with pod management privileges.",
+            "security": [{"BearerAuth": []}],
+            "responses": {
+                "200": {"description": "List of maintainers", "content": {"application/json": {"schema": {"type": "array", "items": {"$ref": "#/components/schemas/User"}}}}}
+            }
+        },
+        "post": {
+            "tags": ["Pod Room"],
+            "summary": "Register a new pod maintainer",
+            "description": "**Role Required: Admin**\nCreates a maintainer user and provisions their associated secure pod cabins.",
+            "security": [{"BearerAuth": []}],
+            "requestBody": {
+                "required": True,
+                "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RegisterUserRequest"}}}
+            },
+            "responses": {
+                "201": {"description": "Maintainer registered"}
+            }
+        }
+    }
+    spec["paths"]["/api/pods/maintainers/{user_id}"] = {
+        "put": {
+            "tags": ["Pod Room"],
+            "summary": "Update pod maintainer configuration",
+            "description": "**Role Required: Admin**\nUpdates is_active status or locker count (which triggers automatic pod provisioning).",
+            "security": [{"BearerAuth": []}],
+            "parameters": [{"name": "user_id", "in": "path", "required": True, "schema": {"type": "string"}}],
+            "requestBody": {
+                "required": True,
+                "content": {"application/json": {"schema": {"type": "object", "properties": {"is_active": {"type": "boolean"}, "locker_count": {"type": "integer"}}}}}
+            },
+            "responses": {
+                "200": {"description": "Maintainer updated"}
+            }
+        },
+        "delete": {
+            "tags": ["Pod Room"],
+            "summary": "Delete a pod maintainer",
+            "description": "**Role Required: Admin**\nRemoves maintainer user and deletes their assigned pods (only if there are no active sessions).",
+            "security": [{"BearerAuth": []}],
+            "parameters": [{"name": "user_id", "in": "path", "required": True, "schema": {"type": "string"}}],
+            "responses": {
+                "200": {"description": "Maintainer deleted"},
+                "409": {"description": "Cannot delete maintainer with active sessions"}
+            }
+        }
+    }
+    spec["paths"]["/api/pods/lockers"] = {
+        "get": {
+            "tags": ["Pod Room"],
+            "summary": "Get all pods with occupancy status",
+            "description": "**Role Required: Admin, Cloak Maintainer**\nReturns all registered pods and their current status (available/reserved/occupied).",
+            "security": [{"BearerAuth": []}],
+            "responses": {
+                "200": {"description": "List of pods"}
+            }
+        }
+    }
+    spec["paths"]["/api/pods/lockers/{pod_id}/status"] = {
+        "put": {
+            "tags": ["Pod Room"],
+            "summary": "Override pod cabin status manually",
+            "description": "**Role Required: Admin, Cloak Maintainer**\nManually sets pod status to available, reserved, occupied, or out_of_service.",
+            "security": [{"BearerAuth": []}],
+            "parameters": [{"name": "pod_id", "in": "path", "required": True, "schema": {"type": "string"}}],
+            "requestBody": {
+                "required": True,
+                "content": {"application/json": {"schema": {"type": "object", "properties": {"status": {"type": "string"}, "reason": {"type": "string"}}}}}
+            },
+            "responses": {
+                "200": {"description": "Pod status updated"}
+            }
+        }
+    }
+    spec["paths"]["/api/pods/stats"] = {
+        "get": {
+            "tags": ["Pod Room"],
+            "summary": "Get pod dashboard statistics",
+            "description": "**Role Required: Admin, Cloak Maintainer**\nReturns cabin counts, active session details, and audit stats.",
+            "security": [{"BearerAuth": []}],
+            "responses": {
+                "200": {"description": "Stats retrieved successfully"}
+            }
+        }
+    }
+    spec["paths"]["/api/pods/sessions"] = {
+        "post": {
+            "tags": ["Pod Room Sessions"],
+            "summary": "Create pod deposit session",
+            "description": "**Role Required: Cloak Maintainer, Admin**\nStarts a deposit transaction for client belongings, reserving an available pod.",
+            "security": [{"BearerAuth": []}],
+            "requestBody": {
+                "required": True,
+                "content": {"application/json": {"schema": {"type": "object", "required": ["customer_name", "mobile", "item_description"], "properties": {"customer_name": {"type": "string"}, "mobile": {"type": "string"}, "item_description": {"type": "string"}, "identity_proof": {"type": "string"}}}}}
+            },
+            "responses": {
+                "201": {"description": "Session created"}
+            }
+        },
+        "get": {
+            "tags": ["Pod Room Sessions"],
+            "summary": "List pod sessions with filters",
+            "description": "**Role Required: Admin, Cloak Maintainer**\nRetrieves active or completed pod deposit sessions.",
+            "security": [{"BearerAuth": []}],
+            "parameters": [{"name": "status", "in": "query", "schema": {"type": "string", "enum": ["active", "completed", "cancelled"]}}],
+            "responses": {
+                "200": {"description": "List of sessions"}
+            }
+        }
+    }
+    spec["paths"]["/api/pods/sessions/{session_id}"] = {
+        "get": {
+            "tags": ["Pod Room Sessions"],
+            "summary": "Get pod session details",
+            "description": "**Role Required: Admin, Cloak Maintainer**\nRetrieves individual session history and customer details.",
+            "security": [{"BearerAuth": []}],
+            "parameters": [{"name": "session_id", "in": "path", "required": True, "schema": {"type": "string"}}],
+            "responses": {
+                "200": {"description": "Session object"}
+            }
+        }
+    }
+    spec["paths"]["/api/pods/sessions/{session_id}/enroll-face"] = {
+        "post": {
+            "tags": ["Pod Room Sessions"],
+            "summary": "Enroll client face for pod key",
+            "description": "**Role Required: Cloak Maintainer, Admin**\nProcesses frame uploads via ArcFace and locks the reserved pod.",
+            "security": [{"BearerAuth": []}],
+            "parameters": [{"name": "session_id", "in": "path", "required": True, "schema": {"type": "string"}}],
+            "requestBody": {
+                "required": True,
+                "content": {"application/json": {"schema": {"type": "object", "required": ["frames"], "properties": {"frames": {"type": "array", "items": {"type": "string"}}}}}}
+            },
+            "responses": {
+                "200": {"description": "Face enrolled successfully"},
+                "422": {"description": "Insufficient face encodings"}
+            }
+        }
+    }
+    spec["paths"]["/api/pods/sessions/{session_id}/verify-face"] = {
+        "post": {
+            "tags": ["Pod Room Sessions"],
+            "summary": "Verify face for pod retrieval",
+            "description": "**Role Required: Cloak Maintainer, Admin**\nCompares webcam frames against registered face embeddings for retrieval authorization.",
+            "security": [{"BearerAuth": []}],
+            "parameters": [{"name": "session_id", "in": "path", "required": True, "schema": {"type": "string"}}],
+            "requestBody": {
+                "required": True,
+                "content": {"application/json": {"schema": {"type": "object", "required": ["frames"], "properties": {"frames": {"type": "array", "items": {"type": "string"}}}}}}
+            },
+            "responses": {
+                "200": {"description": "Verification result"}
+            }
+        }
+    }
+    spec["paths"]["/api/pods/sessions/{session_id}/open-locker"] = {
+        "post": {
+            "tags": ["Pod Room Sessions"],
+            "summary": "Trigger pod open command",
+            "description": "**Role Required: Cloak Maintainer, Admin**\nSends open signal event to ESP32-S3 IoT device.",
+            "security": [{"BearerAuth": []}],
+            "parameters": [{"name": "session_id", "in": "path", "required": True, "schema": {"type": "string"}}],
+            "responses": {
+                "200": {"description": "Pod opening signal sent"}
+            }
+        }
+    }
+    spec["paths"]["/api/pods/sessions/{session_id}/complete"] = {
+        "post": {
+            "tags": ["Pod Room Sessions"],
+            "summary": "Complete pod session and release cabin",
+            "description": "**Role Required: Cloak Maintainer, Admin**\nReleases pod, removes biometric template records, and logs completion.",
+            "security": [{"BearerAuth": []}],
+            "parameters": [{"name": "session_id", "in": "path", "required": True, "schema": {"type": "string"}}],
+            "requestBody": {
+                "content": {"application/json": {"schema": {"type": "object", "properties": {"notes": {"type": "string"}}}}}
+            },
+            "responses": {
+                "200": {"description": "Session completed"}
+            }
+        }
+    }
+    spec["paths"]["/api/pods/sessions/{session_id}/cancel"] = {
+        "post": {
+            "tags": ["Pod Room Sessions"],
+            "summary": "Force cancel pod session",
+            "description": "**Role Required: Admin**\nForce-cancels active session, clears face templates, and frees pod cabin.",
+            "security": [{"BearerAuth": []}],
+            "parameters": [{"name": "session_id", "in": "path", "required": True, "schema": {"type": "string"}}],
+            "requestBody": {
+                "content": {"application/json": {"schema": {"type": "object", "properties": {"reason": {"type": "string"}}}}}
+            },
+            "responses": {
+                "200": {"description": "Session cancelled"}
+            }
+        }
+    }
+    spec["paths"]["/api/pods/audit-log"] = {
+        "get": {
+            "tags": ["Pod Room"],
+            "summary": "Retrieve pod audit trails",
+            "description": "**Role Required: Admin, Cloak Maintainer**\nReturns logged administrative and customer events for pods.",
+            "security": [{"BearerAuth": []}],
+            "parameters": [
+                {"name": "session_id", "in": "query", "schema": {"type": "string"}},
+                {"name": "pod_id", "in": "query", "schema": {"type": "string"}},
+                {"name": "limit", "in": "query", "schema": {"type": "integer", "default": 100}}
+            ],
+            "responses": {
+                "200": {"description": "Audit trail log array"}
+            }
+        }
+    }
+
+    # ─── Settings Blueprint Endpoints ───
+    spec["paths"]["/api/settings/"] = {
+        "get": {
+            "tags": ["System Settings"],
+            "summary": "Get system configuration settings",
+            "description": "**Role Required: Admin**\nRetrieves current global system settings from the database.",
+            "security": [{"BearerAuth": []}],
+            "responses": {
+                "200": {"description": "Current system settings object"}
+            }
+        }
+    }
+    spec["paths"]["/api/settings/config"] = {
+        "put": {
+            "tags": ["System Settings"],
+            "summary": "Update system configuration settings",
+            "description": "**Role Required: Admin**\nUpdates global system settings (e.g. thresholds, camera streaming, alert options).",
+            "security": [{"BearerAuth": []}],
+            "requestBody": {
+                "required": True,
+                "content": {"application/json": {"schema": {"type": "object"}}}
+            },
+            "responses": {
+                "200": {"description": "Updated system settings object"}
+            }
+        }
+    }
+
+    # ─── Map Blueprint Endpoints ───
+    spec["paths"]["/api/map/live-state"] = {
+        "get": {
+            "tags": ["Map Tracking"],
+            "summary": "Get aggregated map data for Admin Dashboard",
+            "description": "**Role Required: Admin**\nReturns live surveillance camera nodes (fixed and mobile) and unresolved active sightings from the last 24 hours.",
+            "security": [{"BearerAuth": []}],
+            "responses": {
+                "200": {
+                    "description": "Live state tracking data",
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "cameras": {"type": "array", "items": {"$ref": "#/components/schemas/Camera"}},
+                                    "active_sightings": {
+                                        "type": "array",
+                                        "items": {
+                                            "type": "object",
+                                            "properties": {
+                                                "id": {"type": "string"},
+                                                "criminal_name": {"type": "string"},
+                                                "criminal_id": {"type": "string"},
+                                                "camera_name": {"type": "string"},
+                                                "camera_id": {"type": "string"},
+                                                "timestamp": {"type": "string", "format": "date-time"},
+                                                "lat": {"type": "number"},
+                                                "lng": {"type": "number"},
+                                                "confidence": {"type": "number"},
+                                                "snapshot_image": {"type": "string"}
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    # ─── Officer Blueprint Endpoints ───
+    spec["paths"]["/api/officer/location"] = {
+        "post": {
+            "tags": ["Officer Patrol"],
+            "summary": "Update officer GPS location",
+            "description": "**Role Required: Policeman**\nUpdates latitude and longitude coordinates of an active patrolling officer.",
+            "security": [{"BearerAuth": []}],
+            "requestBody": {
+                "required": True,
+                "content": {
+                    "application/json": {
+                        "schema": {
+                            "type": "object",
+                            "required": ["lat", "lng"],
+                            "properties": {
+                                "lat": {"type": "number", "example": 17.3850},
+                                "lng": {"type": "number", "example": 78.4867}
+                            }
+                        }
+                    }
+                }
+            },
+            "responses": {
+                "200": {"description": "Location updated successfully"},
+                "400": {"description": "Latitude and longitude required"}
+            }
+        }
+    }
+    spec["paths"]["/api/officer/arrived"] = {
+        "post": {
+            "tags": ["Officer Patrol"],
+            "summary": "Mark officer arrival at sighting",
+            "description": "**Role Required: Policeman**\nResolves a target sighting and logs the arriving officer.",
+            "security": [{"BearerAuth": []}],
+            "requestBody": {
+                "required": True,
+                "content": {
+                    "application/json": {
+                        "schema": {
+                            "type": "object",
+                            "required": ["sighting_id"],
+                            "properties": {
+                                "sighting_id": {"type": "string", "example": "64a1b2c3d4e5f6a7b8c9d0e1"}
+                            }
+                        }
+                    }
+                }
+            },
+            "responses": {
+                "200": {"description": "Marked as arrived and resolved successfully"},
+                "400": {"description": "Sighting ID required"},
+                "404": {"description": "Sighting not found"}
+            }
+        }
+    }
+    spec["paths"]["/api/officer/navigation/{token}"] = {
+        "get": {
+            "tags": ["Officer Patrol"],
+            "summary": "Get navigation route details by token",
+            "description": "**Role Required: Guest / Public**\nDecodes the navigation JWT and returns targeted sighting and suspect coordinates.",
+            "parameters": [
+                {"name": "token", "in": "path", "required": True, "schema": {"type": "string"}, "description": "JWT path token containing navigation details"}
+            ],
+            "responses": {
+                "200": {
+                    "description": "Navigation details retrieved successfully",
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "sighting": {"$ref": "#/components/schemas/Sighting"}
+                                }
+                            }
+                        }
+                    }
+                },
+                "401": {"description": "Invalid or expired token"},
+                "404": {"description": "Sighting not found"}
+            }
+        }
+    }
+
+    # ─── Cameras Blueprint RTSP & Web Snapshot Endpoints ───
+    spec["paths"]["/api/cameras/process-frame"] = {
+        "post": {
+            "tags": ["Cameras"],
+            "summary": "Analyze single canvas snapshot frame",
+            "description": "**Role Required: Admin, Policeman**\nProcesses a base64 webcam frame for face recognition, overlays bounding boxes, and returns match details.",
+            "security": [{"BearerAuth": []}],
+            "requestBody": {
+                "required": True,
+                "content": {
+                    "application/json": {
+                        "schema": {
+                            "type": "object",
+                            "required": ["image"],
+                            "properties": {
+                                "image": {"type": "string", "description": "Base64 data URL (data:image/jpeg;base64,...)"}
+                            }
+                        }
+                    }
+                }
+            },
+            "responses": {
+                "200": {
+                    "description": "Annotated frame with detection result",
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "face_detected": {"type": "boolean"},
+                                    "match_found": {"type": "boolean"},
+                                    "match_info": {"type": "object"},
+                                    "bbox": {"type": "array", "items": {"type": "integer"}},
+                                    "processed_image": {"type": "string", "description": "Base64 data URL of processed image"}
+                                }
+                            }
+                        }
+                    }
+                },
+                "400": {"description": "No image or decode failure"},
+                "500": {"description": "Internal server processing error"}
+            }
+        }
+    }
+    spec["paths"]["/api/cameras/rtsp/start"] = {
+        "post": {
+            "tags": ["Cameras"],
+            "summary": "Start IP camera background RTSP pipeline",
+            "description": "**Role Required: Admin**\nLaunches a background processing worker thread decoding RTSP video frames at 5 FPS.",
+            "security": [{"BearerAuth": []}],
+            "requestBody": {
+                "required": True,
+                "content": {
+                    "application/json": {
+                        "schema": {
+                            "type": "object",
+                            "required": ["rtsp_url"],
+                            "properties": {
+                                "rtsp_url": {"type": "string", "example": "rtsp://admin:password@192.168.1.108:554/cam/realmonitor?channel=1&subtype=0"},
+                                "camera_id": {"type": "string", "example": "rtsp_cam"},
+                                "camera_name": {"type": "string", "example": "IP Camera Gate"}
+                            }
+                        }
+                    }
+                }
+            },
+            "responses": {
+                "200": {
+                    "description": "RTSP stream started successfully",
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "message": {"type": "string"},
+                                    "camera_id": {"type": "string"}
+                                }
+                            }
+                        }
+                    }
+                },
+                "400": {"description": "rtsp_url is required"}
+            }
+        }
+    }
+    spec["paths"]["/api/cameras/rtsp/stop"] = {
+        "post": {
+            "tags": ["Cameras"],
+            "summary": "Stop IP camera background RTSP pipeline",
+            "description": "**Role Required: Admin**\nTerminates background worker thread decoding RTSP video frames.",
+            "security": [{"BearerAuth": []}],
+            "responses": {
+                "200": {"description": "RTSP stream stopped successfully"}
+            }
+        }
+    }
+    spec["paths"]["/api/cameras/rtsp/status"] = {
+        "get": {
+            "tags": ["Cameras"],
+            "summary": "Retrieve RTSP background monitoring status",
+            "description": "**Role Required: Admin**\nChecks active, URL, and ID parameters of the current RTSP background thread.",
+            "security": [{"BearerAuth": []}],
+            "responses": {
+                "200": {
+                    "description": "RTSP status returned",
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "active": {"type": "boolean"},
+                                    "url": {"type": "string"},
+                                    "camera_id": {"type": "string"}
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    # ─── Missing Cloak Room Blueprint Endpoints ───
+    spec["paths"]["/api/cloak/maintainers/{user_id}"] = {
+        "put": {
+            "tags": ["Cloak Room"],
+            "summary": "Update cloak maintainer configurations",
+            "description": "**Role Required: Admin**\nModifies activity status or provisions/de-provisions lockers for a maintainer user.",
+            "security": [{"BearerAuth": []}],
+            "parameters": [
+                {"name": "user_id", "in": "path", "required": True, "schema": {"type": "string"}}
+            ],
+            "requestBody": {
+                "required": True,
+                "content": {
+                    "application/json": {
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "is_active": {"type": "boolean"},
+                                "locker_count": {"type": "integer"}
+                            }
+                        }
+                    }
+                }
+            },
+            "responses": {
+                "200": {"description": "Maintainer updated successfully"}
+            }
+        },
+        "delete": {
+            "tags": ["Cloak Room"],
+            "summary": "Delete a cloak maintainer user",
+            "description": "**Role Required: Admin**\nRemoves maintainer and releases their assigned lockers, provided there are no active sessions.",
+            "security": [{"BearerAuth": []}],
+            "parameters": [
+                {"name": "user_id", "in": "path", "required": True, "schema": {"type": "string"}}
+            ],
+            "responses": {
+                "200": {"description": "Maintainer deleted successfully"},
+                "409": {"description": "Cannot delete maintainer with active sessions"}
+            }
+        }
+    }
+    spec["paths"]["/api/cloak/lockers/{locker_id}/status"] = {
+        "put": {
+            "tags": ["Cloak Room"],
+            "summary": "Override cloak locker status manually",
+            "description": "**Role Required: Admin, Cloak Maintainer**\nAllows manually updating status of a locker to available, reserved, occupied, or out_of_service.",
+            "security": [{"BearerAuth": []}],
+            "parameters": [
+                {"name": "locker_id", "in": "path", "required": True, "schema": {"type": "string"}}
+            ],
+            "requestBody": {
+                "required": True,
+                "content": {
+                    "application/json": {
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "status": {"type": "string"},
+                                "reason": {"type": "string"}
+                            }
+                        }
+                    }
+                }
+            },
+            "responses": {
+                "200": {"description": "Locker status updated successfully"},
+                "400": {"description": "Invalid status"}
+            }
+        }
+    }
+    spec["paths"]["/api/cloak/sessions/{session_id}"] = {
+        "get": {
+            "tags": ["Cloak Room"],
+            "summary": "Get cloak session details",
+            "description": "**Role Required: Admin, Cloak Maintainer**\nRetrieves history, status, and details of a specific cloak session.",
+            "security": [{"BearerAuth": []}],
+            "parameters": [
+                {"name": "session_id", "in": "path", "required": True, "schema": {"type": "string"}}
+            ],
+            "responses": {
+                "200": {"description": "Session details object"},
+                "404": {"description": "Session not found"}
+            }
+        }
+    }
+
     return jsonify(spec)
 
 
@@ -557,6 +1660,7 @@ from routes.officer import officer_bp, init_officer
 from routes.settings import settings_bp, init_settings
 from routes.mobile_camera import mobile_camera_bp, init_mobile_camera
 from routes.cloak_room import cloak_bp, init_cloak
+from routes.pods_control import pods_bp, init_pods
 
 init_auth(db, Config)
 init_criminals(db, face_engine)
@@ -567,6 +1671,7 @@ init_officer(db, Config, socketio)
 init_settings(db, Config)
 init_mobile_camera(db, Config, socketio)
 init_cloak(db, Config, socketio)
+init_pods(db, Config, socketio)
 
 app.register_blueprint(auth_bp, url_prefix='/api/auth')
 
@@ -599,17 +1704,17 @@ app.register_blueprint(officer_bp, url_prefix='/api/officer')
 app.register_blueprint(settings_bp, url_prefix='/api/settings')
 app.register_blueprint(mobile_camera_bp, url_prefix='/api/mobile-camera')
 app.register_blueprint(cloak_bp, url_prefix='/api/cloak')
+app.register_blueprint(pods_bp, url_prefix='/api/pods')
+
+from routes.db_admin import db_admin_bp, init_db_admin
+init_db_admin(db, Config)
+app.register_blueprint(db_admin_bp, url_prefix='/api/db-admin')
 
 # ─── Unified Admin Dashboard Endpoint (Performance) ─────────
-@app.route('/api/admin/dashboard', methods=['GET', 'OPTIONS'])
+@app.route('/api/admin/dashboard', methods=['GET'])
 def admin_dashboard_data():
-    from flask import request, jsonify, make_response
-    if request.method == 'OPTIONS':
-        resp = make_response()
-        resp.headers['Access-Control-Allow-Origin'] = '*'
-        resp.headers['Access-Control-Allow-Headers'] = 'Authorization, Content-Type'
-        resp.headers['Access-Control-Allow-Methods'] = 'GET, OPTIONS'
-        return resp, 200
+    from flask import request, jsonify
+    
     token = request.headers.get('Authorization')
     if not token or not token.startswith('Bearer '):
         return jsonify({"error": "Token required"}), 401
@@ -637,6 +1742,38 @@ def admin_dashboard_data():
     }
     
     return jsonify(data), 200
+
+def seed_milvus_db(db):
+    """Seed Milvus simulator with criminals and active cloak room sessions"""
+    try:
+        from services.face_engine import milvus_db
+        # 1. Seed criminals/missing persons
+        criminals = list(db.criminals.find({"face_encodings": {"$exists": True, "$ne": []}}))
+        c_count = 0
+        for c in criminals:
+            c_id = str(c["_id"])
+            if c_id not in milvus_db.vectors:
+                enc = c["face_encodings"][0]
+                milvus_db.insert(c_id, c.get("name", "Unknown"), enc)
+                c_count += 1
+        
+        # 2. Seed active cloak room sessions
+        sessions = list(db.cloak_sessions.find({"status": "active", "face_enrolled": True}))
+        s_count = 0
+        for s in sessions:
+            s_db_id = str(s["_id"])
+            if s_db_id not in milvus_db.vectors:
+                from models.cloak_room import get_face_encodings
+                encs = get_face_encodings(db, s_db_id)
+                if encs:
+                    enc = encs[0].tolist() if hasattr(encs[0], 'tolist') else encs[0]
+                    milvus_db.insert(s_db_id, s.get("customer_name", "Customer"), enc)
+                    s_count += 1
+        
+        print(f"[OK] Seeded Milvus: {c_count} criminals/missing persons, {s_count} active cloak room sessions")
+    except Exception as e:
+        print(f"[WARN] Failed to seed Milvus: {e}")
+
 
 # ─── Seed Default Admin ─────────────────────────────────────
 def seed_admin():
@@ -775,6 +1912,7 @@ try:
         seed_admin()
         seed_mobile_operator()
         seed_camera()
+        seed_milvus_db(db)
         print("[OK] Seeding verification complete")
     except Exception as _e:
         print(f"[WARN] Database seeding failed: {_e}")

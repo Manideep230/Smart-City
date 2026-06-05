@@ -1,10 +1,11 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { cloakAPI, authAPI } from '../../services/api';
 import Navbar from '../../components/Navbar';
+import DeviceProvisioningPanel from '../../components/DeviceProvisioningPanel';
 import { toast } from 'react-toastify';
 
 export default function CloakAdminPanel() {
-  const [tab, setTab]             = useState('overview');  // overview | maintainers | sessions | audit
+  const [tab, setTab]             = useState('overview');  // overview | maintainers | sessions | devices | audit
   const [maintainers, setMaintainers] = useState([]);
   const [allSessions, setAllSessions] = useState([]);
   const [auditLog, setAuditLog]   = useState([]);
@@ -120,6 +121,7 @@ export default function CloakAdminPanel() {
     { id: 'overview',    icon: '📊', label: 'Overview' },
     { id: 'maintainers', icon: '👤', label: 'Maintainers' },
     { id: 'sessions',    icon: '📋', label: 'All Sessions' },
+    { id: 'devices',     icon: 'QR', label: 'Devices' },
     { id: 'audit',       icon: '🔍', label: 'Audit Log' },
   ];
 
@@ -134,7 +136,7 @@ export default function CloakAdminPanel() {
       <Navbar />
       <main className="main-content">
         <div className="page-header">
-          <h2>🗄️ Cloak Room — Admin Control</h2>
+          <h2>🗄️ Locker Room — Admin Control</h2>
           <p>Manage maintainers, monitor all lockers, and inspect full audit trail</p>
         </div>
 
@@ -281,6 +283,15 @@ export default function CloakAdminPanel() {
               </div>
             )}
 
+            {/* DEVICE PROVISIONING */}
+            {tab === 'devices' && (
+              <DeviceProvisioningPanel
+                apiService={cloakAPI}
+                title="Locker IoT Devices"
+                itemLabel="locker"
+              />
+            )}
+
             {/* ── AUDIT LOG ── */}
             {tab === 'audit' && (
               <div className="card" style={{ marginTop: 20 }}>
@@ -333,7 +344,7 @@ export default function CloakAdminPanel() {
             <div className="modal cloak-modal" onMouseDown={e => e.stopPropagation()}>
               {/* Header */}
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20 }}>
-                <h3 style={{ margin: 0 }}>🗄️ Add Cloak Room Maintainer</h3>
+                <h3 style={{ margin: 0 }}>🗄️ Add Locker Room Maintainer</h3>
                 <button
                   type="button"
                   style={{ background: 'none', border: 'none', fontSize: 20, cursor: 'pointer', color: 'var(--text-muted)', lineHeight: 1 }}

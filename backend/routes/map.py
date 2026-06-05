@@ -16,6 +16,11 @@ def init_map(database, app_config):
 def admin_required(f):
     @wraps(f)
     def decorated(*args, **kwargs):
+        if request.method == 'OPTIONS':
+            from flask import make_response
+            resp = make_response()
+            return resp, 200
+            
         token = request.headers.get('Authorization')
         if not token or not token.startswith('Bearer '):
             return jsonify({'error': 'Token is missing'}), 401
@@ -29,7 +34,7 @@ def admin_required(f):
             return jsonify({'error': 'Token is invalid'}), 401
     return decorated
 
-@map_bp.route('/live-state', methods=['GET'])
+@map_bp.route('/live-state', methods=['GET', 'OPTIONS'])
 @admin_required
 def get_live_state(current_user):
     """Get aggregated map data for Admin Dashboard"""

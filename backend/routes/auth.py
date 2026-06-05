@@ -123,7 +123,7 @@ def register_user(current_user):
         return jsonify({"error": "Email already exists"}), 400
     
     role = data.get('role', 'policeman')
-    if role not in ['admin', 'policeman', 'cloak_maintainer']:
+    if role not in ['admin', 'policeman', 'cloak_maintainer', 'pod_maintainer']:
         return jsonify({"error": "Invalid role"}), 400
     
     user = create_user(

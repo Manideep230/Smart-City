@@ -22,6 +22,8 @@ def init_cloak(database, app_config, sio):
     socketio = sio
     from models.cloak_room import ensure_cloak_indexes
     ensure_cloak_indexes(db)
+    from models.iot_device import ensure_iot_device_indexes
+    ensure_iot_device_indexes(db)
 
 
 # ── Auth decorators ───────────────────────────────────────────
@@ -39,6 +41,8 @@ def _decode_token():
 def token_required(f):
     @wraps(f)
     def decorated(*args, **kwargs):
+        if request.method == 'OPTIONS':
+            return jsonify({}), 200
         payload = _decode_token()
         if not payload:
             return jsonify({'error': 'Token required or invalid'}), 401
@@ -236,6 +240,72 @@ def set_locker_status(current_user, locker_id):
     return jsonify({'message': 'Locker status updated'}), 200
 
 
+@cloak_bp.route('/devices', methods=['GET', 'OPTIONS'])
+@admin_required
+def list_locker_devices(current_user):
+    """Admin: list provisioned ESP32-S3 locker devices."""
+    from models.iot_device import get_devices
+    return jsonify(get_devices(db, device_type='locker')), 200
+
+
+@cloak_bp.route('/devices', methods=['POST', 'OPTIONS'])
+@admin_required
+def create_locker_devices(current_user):
+    """Admin: create locker IoT device credentials in bulk."""
+    data = request.get_json() or {}
+    try:
+        count = int(data.get('count', 0))
+        solenoid_lock = int(data.get('solenoid_lock', 0))
+    except Exception:
+        return jsonify({'error': 'count and solenoid_lock must be numeric'}), 400
+
+    try:
+        from models.iot_device import create_devices
+        from models.cloak_room import create_audit_log
+        devices = create_devices(
+            db,
+            'locker',
+            count,
+            solenoid_lock=solenoid_lock,
+            created_by=current_user['_id'],
+            link_base=getattr(config, 'SMARTCITY_DEVICE_BASE_URL', None)
+        )
+        create_audit_log(
+            db,
+            'LOCKER_DEVICES_CREATED',
+            current_user['_id'],
+            current_user['name'],
+            details={'count': len(devices), 'solenoid_lock': solenoid_lock}
+        )
+        return jsonify({'message': f'{len(devices)} locker device(s) created', 'devices': devices}), 201
+    except ValueError as exc:
+        return jsonify({'error': str(exc)}), 400
+
+
+@cloak_bp.route('/devices/<device_id>/status', methods=['PUT', 'OPTIONS'])
+@admin_required
+def update_locker_device_status(current_user, device_id):
+    """Admin: activate or inactivate a locker IoT device."""
+    data = request.get_json() or {}
+    status = data.get('status')
+    try:
+        from models.iot_device import update_device_status
+        from models.cloak_room import create_audit_log
+        device = update_device_status(db, device_id, 'locker', status)
+        if not device:
+            return jsonify({'error': 'Device not found'}), 404
+        create_audit_log(
+            db,
+            'LOCKER_DEVICE_STATUS_UPDATED',
+            current_user['_id'],
+            current_user['name'],
+            details={'device_id': device_id, 'status': status}
+        )
+        return jsonify({'message': f'Locker device {status}', 'device': device}), 200
+    except ValueError as exc:
+        return jsonify({'error': str(exc)}), 400
+
+
 @cloak_bp.route('/stats', methods=['GET'])
 @maintainer_or_admin
 def get_stats(current_user):
@@ -340,6 +410,45 @@ def enroll_face(current_user, session_id):
     update_session_face_enrolled(db, session_id, len(encodings))
     update_locker_status(db, session['locker_id'], 'occupied', session_id=session_id)
 
+    # Sync to Milvus
+    if encodings:
+        try:
+            from services.face_engine import milvus_db
+            milvus_db.insert(session_id, session.get('customer_name', 'Customer'), encodings[0])
+        except Exception as e:
+            print("Error syncing cloak session face to milvus:", e)
+
+    # Check for wanted persons
+    try:
+        from models.criminal import get_all_encodings
+        from services.face_engine import face_engine
+        
+        wanted_persons = get_all_encodings(db)
+        if wanted_persons:
+            # We need to extract the arcface embedding for this frame
+            w_encodings, _, _ = face_engine.process_base64_frames(frames, min_encodings=1)
+            if w_encodings:
+                match, sim_score = face_engine._find_match(w_encodings[0], wanted_persons)
+                if match:
+                    # decode the first frame
+                    import base64
+                    import numpy as np
+                    import cv2
+                    
+                    b64 = frames[0]
+                    if ',' in b64:
+                        b64 = b64.split(',')[1]
+                    img_data = base64.b64decode(b64)
+                    np_arr = np.frombuffer(img_data, np.uint8)
+                    frame = cv2.imdecode(np_arr, cv2.IMREAD_COLOR)
+                    
+                    # Log sighting
+                    if socketio:
+                        from services.alert_service import alert_service
+                        face_engine._handle_match(match, "CLOAK_ROOM", frame, db, socketio, alert_service)
+    except Exception as e:
+        print(f"Error checking wanted person in cloak room: {e}")
+
     create_audit_log(db, 'FACE_ENROLLED', current_user['_id'], current_user['name'],
                      session_id=session_id,
                      locker_id=session.get('locker_id'),
@@ -405,7 +514,38 @@ def verify_face(current_user, session_id):
 
     stored = get_face_encodings(db, session_id)
     from services.cloak_face_service import cloak_face_service
-    matched, confidence, message = cloak_face_service.verify_face(frames, stored)
+    matched, confidence, message = cloak_face_service.verify_face(frames, stored, session_id=session_id)
+
+    # Check for wanted persons
+    try:
+        from models.criminal import get_all_encodings
+        from services.face_engine import face_engine
+        
+        wanted_persons = get_all_encodings(db)
+        if wanted_persons:
+            # We need to extract the arcface embedding for this frame
+            w_encodings, _, _ = face_engine.process_base64_frames(frames, min_encodings=1)
+            if w_encodings:
+                w_match, sim_score = face_engine._find_match(w_encodings[0], wanted_persons)
+                if w_match:
+                    # decode the first frame
+                    import base64
+                    import numpy as np
+                    import cv2
+                    
+                    b64 = frames[0]
+                    if ',' in b64:
+                        b64 = b64.split(',')[1]
+                    img_data = base64.b64decode(b64)
+                    np_arr = np.frombuffer(img_data, np.uint8)
+                    frame = cv2.imdecode(np_arr, cv2.IMREAD_COLOR)
+                    
+                    # Log sighting
+                    if socketio:
+                        from services.alert_service import alert_service
+                        face_engine._handle_match(w_match, "CLOAK_ROOM", frame, db, socketio, alert_service)
+    except Exception as e:
+        print(f"Error checking wanted person in cloak room verify: {e}")
 
     create_audit_log(db, 'FACE_VERIFIED' if matched else 'FACE_MISMATCH',
                      current_user['_id'], current_user['name'],
@@ -485,6 +625,11 @@ def complete_retrieval(current_user, session_id):
     complete_session(db, session_id, approved_by=current_user['name'], notes=data.get('notes', ''))
     update_locker_status(db, session['locker_id'], 'available', session_id=None)
     delete_face_encodings(db, session_id)   # biometric data minimisation
+    try:
+        from services.face_engine import milvus_db
+        milvus_db.delete(session_id)
+    except Exception as e:
+        print("Error deleting cloak session face from milvus:", e)
 
     create_audit_log(db, 'SESSION_COMPLETED', current_user['_id'], current_user['name'],
                      session_id=session_id,
@@ -519,6 +664,11 @@ def cancel_session_route(current_user, session_id):
     cancel_session(db, session_id, reason=data.get('reason', 'Admin override'))
     update_locker_status(db, session['locker_id'], 'available', session_id=None)
     delete_face_encodings(db, session_id)
+    try:
+        from services.face_engine import milvus_db
+        milvus_db.delete(session_id)
+    except Exception as e:
+        print("Error deleting cloak session face from milvus on cancel:", e)
     create_audit_log(db, 'SESSION_CANCELLED', current_user['_id'], current_user['name'],
                      session_id=session_id, locker_id=session['locker_id'],
                      details={'reason': data.get('reason', '')})

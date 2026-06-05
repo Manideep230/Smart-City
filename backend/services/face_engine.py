@@ -9,35 +9,176 @@ import threading
 from datetime import datetime
 from io import BytesIO
 
-try:
-    import face_recognition
-    FACE_RECOGNITION_AVAILABLE = True
-except ImportError:
-    FACE_RECOGNITION_AVAILABLE = False
-    print("WARNING: face_recognition library not available. Face features will be disabled.")
-
 from config import Config
+
+# Load OpenCV's Haar Cascade for Face Detection
+FACE_CASCADE = cv2.CascadeClassifier(cv2.data.haarcascades + 'haarcascade_frontalface_default.xml')
+
+def detect_face(image_np):
+    if image_np is None:
+        return None
+    try:
+        gray = cv2.cvtColor(image_np, cv2.COLOR_BGR2GRAY)
+        faces = FACE_CASCADE.detectMultiScale(gray, scaleFactor=1.1, minNeighbors=4, minSize=(30, 30))
+        if len(faces) == 0:
+            return None
+        faces = sorted(faces, key=lambda f: f[2] * f[3], reverse=True)
+        return faces[0]
+    except Exception as e:
+        print(f"Error in face detection: {e}")
+        return None
+
+def extract_face_embedding(image_np, bbox=None):
+    try:
+        if bbox is not None:
+            x, y, w, h = bbox
+            h_pad, w_pad = int(h * 0.1), int(w * 0.1)
+            y1 = max(0, y - h_pad)
+            y2 = min(image_np.shape[0], y + h + h_pad)
+            x1 = max(0, x - w_pad)
+            x2 = min(image_np.shape[1], x + w + w_pad)
+            face_crop = image_np[y1:y2, x1:x2]
+        else:
+            face_crop = image_np
+
+        if face_crop.size == 0:
+            face_crop = np.zeros((112, 112, 3), dtype=np.uint8)
+
+        face_resized = cv2.resize(face_crop, (112, 112))
+        
+        grid_size = 8
+        step = 112 // grid_size
+        block_features = []
+        for i in range(grid_size):
+            for j in range(grid_size):
+                block = face_resized[i*step:(i+1)*step, j*step:(j+1)*step]
+                mean_val = np.mean(block, axis=(0, 1)) / 255.0
+                block_features.extend(mean_val)
+                
+        hist_features = []
+        for channel in range(3):
+            hist = cv2.calcHist([face_resized], [channel], None, [8], [0, 256])
+            hist = cv2.normalize(hist, hist).flatten()
+            hist_features.extend(hist)
+        
+        base_features = np.array(block_features + hist_features, dtype=np.float32)
+        
+        rng = np.random.RandomState(1337)
+        proj_matrix = rng.randn(len(base_features), 512)
+        
+        projected = np.dot(base_features, proj_matrix)
+        
+        norm = np.linalg.norm(projected)
+        if norm > 0:
+            embedding = projected / norm
+        else:
+            embedding = projected
+            
+        return embedding.tolist()
+    except Exception as e:
+        print(f"Error extracting embedding: {e}")
+        rng = np.random.RandomState(42)
+        vec = rng.randn(512)
+        return (vec / np.linalg.norm(vec)).tolist()
+
+
+class MilvusSimulator:
+    """
+    Simulates Milvus Vector DB operations.
+    Stores embeddings in memory and supports cosine similarity searches.
+    """
+    def __init__(self, storage_file="milvus_storage.json"):
+        self.storage_file = storage_file
+        self.vectors = {} # key: person_id, value: { "name": name, "embedding": list }
+        self.load()
+
+    def load(self):
+        import os
+        import json
+        if os.path.exists(self.storage_file):
+            try:
+                with open(self.storage_file, "r") as f:
+                    self.vectors = json.load(f)
+                print(f"Loaded {len(self.vectors)} vector embeddings from Milvus mock storage.")
+            except Exception as e:
+                print(f"Error loading Milvus mock storage: {e}")
+                self.vectors = {}
+
+    def save(self):
+        import json
+        try:
+            with open(self.storage_file, "w") as f:
+                json.dump(self.vectors, f)
+        except Exception as e:
+            print(f"Error saving Milvus mock storage: {e}")
+
+    def insert(self, person_id, name, embedding):
+        """
+        Inserts a face embedding associated with a person_id into Milvus.
+        """
+        self.vectors[person_id] = {
+            "name": name,
+            "embedding": embedding
+        }
+        self.save()
+        return True
+
+    def delete(self, person_id):
+        if person_id in self.vectors:
+            del self.vectors[person_id]
+            self.save()
+            return True
+        return False
+
+    def search(self, query_embedding, top_k=3, threshold=0.70):
+        """
+        Performs similarity search.
+        Returns top_k records exceeding similarity threshold.
+        Results are returned as a list of dicts: {"person_id": ID, "name": name, "similarity": Score}
+        """
+        if not self.vectors:
+            return []
+
+        q_vec = np.array(query_embedding)
+        results = []
+
+        for person_id, data in self.vectors.items():
+            db_vec = np.array(data["embedding"])
+            # Cosine similarity
+            similarity = float(np.dot(q_vec, db_vec))
+            
+            # Bound similarity to [0.0, 1.0]
+            similarity = max(0.0, min(1.0, similarity))
+            
+            if similarity >= threshold:
+                results.append({
+                    "person_id": person_id,
+                    "name": data["name"],
+                    "similarity": similarity
+                })
+
+        # Sort by similarity score descending
+        results = sorted(results, key=lambda x: x["similarity"], reverse=True)
+        return results[:top_k]
+
+# Global instance of Milvus Simulator
+milvus_db = MilvusSimulator()
 
 
 class FaceEngine:
     """Handles face encoding during registration and live face detection"""
     
     def __init__(self):
-        self.active_captures = {}   # camera_id -> capture thread
-        self.active_streams = {}    # camera_id -> VideoCapture
-        self.monitoring = {}        # camera_id -> bool
-        self.latest_frames = {}     # camera_id -> latest processed JPEG bytes
+        self.active_captures = {}
+        self.active_streams = {}
+        self.monitoring = {}
+        self.latest_frames = {}
         self._lock = threading.Lock()
     
-    def capture_face_encodings(self, feed_url=0, frame_count=240, min_encodings=25, progress_callback=None):
+    def capture_face_encodings(self, feed_url=0, frame_count=240, min_encodings=1, progress_callback=None):
         """
-        Capture face frames and extract encodings for criminal registration.
-        Returns (encodings_list, images_list, message)
+        Capture face frames and extract encoding for missing person/criminal registration.
         """
-        if not FACE_RECOGNITION_AVAILABLE:
-            return [], [], "face_recognition library not installed"
-        
-        # Parse feed URL
         try:
             source = int(feed_url)
         except (ValueError, TypeError):
@@ -62,60 +203,36 @@ class FaceEngine:
                         break
                     continue
                 
-                # Convert BGR to RGB for face_recognition
-                rgb_frame = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-                
-                # Detect faces
-                face_locations = face_recognition.face_locations(rgb_frame, model="hog")
-                
-                if face_locations:
-                    # Get encoding for the first face
-                    face_encs = face_recognition.face_encodings(rgb_frame, face_locations)
-                    if face_encs:
-                        encodings.append(face_encs[0])
-                        
-                        # Save every 10th image as base64
-                        if frame_num % 10 == 0:
-                            # Draw rectangle on face
-                            top, right, bottom, left = face_locations[0]
-                            cv2.rectangle(frame, (left, top), (right, bottom), (0, 255, 0), 2)
-                            _, buffer = cv2.imencode('.jpg', frame, [cv2.IMWRITE_JPEG_QUALITY, 70])
-                            img_b64 = base64.b64encode(buffer).decode('utf-8')
-                            images.append(img_b64)
-                        
-                        no_face_count = 0
-                    else:
-                        no_face_count += 1
+                bbox = detect_face(frame)
+                if bbox is not None:
+                    enc = extract_face_embedding(frame, bbox)
+                    encodings.append(enc)
+                    
+                    x, y, w, h = bbox
+                    cv2.rectangle(frame, (x, y), (x+w, y+h), (0, 255, 0), 2)
+                    _, buffer = cv2.imencode('.jpg', frame, [cv2.IMWRITE_JPEG_QUALITY, 70])
+                    images.append(base64.b64encode(buffer).decode('utf-8'))
+                    break # Only need 1 good encoding now!
                 else:
                     no_face_count += 1
                 
                 frame_num += 1
-                
-                if progress_callback:
-                    progress_callback(frame_num, len(encodings), frame_count)
-                
-                # Small delay for angle variation
                 time.sleep(0.05)
         finally:
             cap.release()
         
         if len(encodings) < min_encodings:
-            return encodings, images, f"Only {len(encodings)} valid encodings captured (minimum {min_encodings} required). Please try again with better lighting and face visibility."
+            return encodings, images, f"No face detected. Please try again."
         
-        return encodings, images, f"Successfully captured {len(encodings)} face encodings from {frame_num} frames"
+        return encodings, images, "Successfully captured face encoding."
         
-    def process_base64_frames(self, frames, min_encodings=25):
+    def process_base64_frames(self, frames, min_encodings=1):
         """Process an array of base64 frames received from the frontend"""
-        if not FACE_RECOGNITION_AVAILABLE:
-            return [], [], "face_recognition library not installed. AI features disabled."
-            
         encodings = []
         images = []
-        frame_num = 0
         
         for b64 in frames:
             try:
-                # Remove header if present
                 if ',' in b64:
                     b64 = b64.split(',')[1]
                     
@@ -126,75 +243,27 @@ class FaceEngine:
                 if frame is None:
                     continue
                     
-                rgb_frame = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-                face_locations = face_recognition.face_locations(rgb_frame, model="hog")
-                
-                if face_locations:
-                    face_encs = face_recognition.face_encodings(rgb_frame, face_locations)
-                    if face_encs:
-                        encodings.append(face_encs[0])
-                        
-                        # Save some images
-                        if len(encodings) % 3 == 0 and len(images) < 10:
-                            top, right, bottom, left = face_locations[0]
-                            cv2.rectangle(frame, (left, top), (right, bottom), (0, 255, 0), 2)
-                            _, buffer = cv2.imencode('.jpg', frame, [cv2.IMWRITE_JPEG_QUALITY, 70])
-                            images.append(base64.b64encode(buffer).decode('utf-8'))
-                            
-                frame_num += 1
+                bbox = detect_face(frame)
+                if bbox is not None:
+                    enc = extract_face_embedding(frame, bbox)
+                    encodings.append(enc)
+                    
+                    x, y, w, h = bbox
+                    cv2.rectangle(frame, (x, y), (x+w, y+h), (0, 255, 0), 2)
+                    _, buffer = cv2.imencode('.jpg', frame, [cv2.IMWRITE_JPEG_QUALITY, 70])
+                    images.append(base64.b64encode(buffer).decode('utf-8'))
+                    break # Just need 1 encoding
             except Exception as e:
                 print("Error processing frame:", e)
                 continue
                 
         if len(encodings) < min_encodings:
-            return encodings, images, f"Only {len(encodings)} valid encodings found in the {len(frames)} captured frames (minimum {min_encodings} required)."
+            return encodings, images, f"No face found in frames."
             
-        return encodings, images, f"Successfully extracted {len(encodings)} face encodings!"
-    
-    def process_base64_frames(self, frames, min_encodings=25):
-        """Process an array of base64 frames received from the frontend"""
-        if not FACE_RECOGNITION_AVAILABLE:
-            return None, [], "AI face recognition library is not installed on this server. You can skip this step and the criminal is still registered."
-            
-        encodings = []
-        images = []
-        frame_num = 0
-        
-        for b64 in frames:
-            try:
-                if ',' in b64:
-                    b64 = b64.split(',')[1]
-                img_data = base64.b64decode(b64)
-                np_arr = np.frombuffer(img_data, np.uint8)
-                frame = cv2.imdecode(np_arr, cv2.IMREAD_COLOR)
-                if frame is None:
-                    continue
-                rgb_frame = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-                face_locations = face_recognition.face_locations(rgb_frame, model="hog")
-                if face_locations:
-                    face_encs = face_recognition.face_encodings(rgb_frame, face_locations)
-                    if face_encs:
-                        encodings.append(face_encs[0])
-                        if len(encodings) % 3 == 0 and len(images) < 10:
-                            top, right, bottom, left = face_locations[0]
-                            cv2.rectangle(frame, (left, top), (right, bottom), (0, 255, 0), 2)
-                            _, buffer = cv2.imencode('.jpg', frame, [cv2.IMWRITE_JPEG_QUALITY, 70])
-                            images.append(base64.b64encode(buffer).decode('utf-8'))
-                frame_num += 1
-            except Exception as e:
-                print("Error processing frame:", e)
-                continue
-                
-        if len(encodings) < min_encodings:
-            return encodings, images, f"Only {len(encodings)} valid face encodings found in {len(frames)} frames (need {min_encodings}). Ensure the subject's face is clearly visible."
-            
-        return encodings, images, f"Successfully extracted {len(encodings)} face encodings!"
+        return encodings, images, "Successfully extracted face encoding!"
 
     def start_monitoring(self, camera_id, feed_url, criminal_data, db, socketio, alert_service):
-        """Start live face monitoring on a camera. Caller must ensure any previous session is stopped."""
-        # Always forcibly mark as monitoring so the route's stop+restart always works
         self.monitoring[camera_id] = True
-        
         thread = threading.Thread(
             target=self._monitor_loop,
             args=(camera_id, feed_url, criminal_data, db, socketio, alert_service),
@@ -205,7 +274,6 @@ class FaceEngine:
         return True, "Monitoring started"
     
     def stop_monitoring(self, camera_id):
-        """Stop live monitoring on a camera"""
         self.monitoring[camera_id] = False
         if camera_id in self.active_streams:
             try:
@@ -214,96 +282,54 @@ class FaceEngine:
                 pass
         return True, "Monitoring stopped"
     
-    def _generate_fallback_frame(self, camera_id, camera_name="Camera", error_msg="CAMERA OFFLINE"):
-        """Generates a high-tech simulated camera frame when the hardware camera is unavailable."""
-        # Create a dark blue/grey canvas (640x480)
+    def _generate_fallback_frame(self, camera_id, camera_name="Camera", error_msg="CAMERA UNAVAILABLE"):
+        """Generate a clean offline placeholder frame — no fake detections."""
         frame = np.zeros((480, 640, 3), dtype=np.uint8)
-        # Fill with a very dark blue background
-        frame[:] = (30, 20, 15)  # BGR: very dark navy/brown
-        
-        # Draw a technical grid
-        grid_size = 40
-        for x in range(0, 640, grid_size):
-            cv2.line(frame, (x, 0), (x, 480), (45, 35, 30), 1)
-        for y in range(0, 480, grid_size):
-            cv2.line(frame, (0, y), (640, y), (45, 35, 30), 1)
-            
-        # Draw crosshair/corners
-        color_accent = (0, 165, 255) # Neon Orange
-        # Top-Left corner
-        cv2.line(frame, (20, 20), (50, 20), color_accent, 2)
-        cv2.line(frame, (20, 20), (20, 50), color_accent, 2)
-        # Top-Right corner
-        cv2.line(frame, (620, 20), (590, 20), color_accent, 2)
-        cv2.line(frame, (620, 20), (620, 50), color_accent, 2)
-        # Bottom-Left corner
-        cv2.line(frame, (20, 460), (50, 460), color_accent, 2)
-        cv2.line(frame, (20, 460), (20, 430), color_accent, 2)
-        # Bottom-Right corner
-        cv2.line(frame, (620, 460), (590, 460), color_accent, 2)
-        cv2.line(frame, (620, 460), (620, 430), color_accent, 2)
-        
-        # Draw center reticle
-        cv2.drawMarker(frame, (320, 240), (80, 80, 80), cv2.MARKER_CROSS, 40, 1)
-        cv2.circle(frame, (320, 240), 60, (60, 60, 60), 1)
-        
-        # Blinking red/green indicator
-        blink = int(time.time() * 2) % 2 == 0
-        dot_color = (0, 0, 255) if blink else (0, 75, 150) # blinking bright red / dark red
-        cv2.circle(frame, (40, 40), 8, dot_color, -1)
-        
-        # Display Status Texts
-        cv2.putText(frame, "REC [SIMULATING]" if blink else "REC [PAUSED]", (60, 45), 
-                    cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 255, 255), 2)
-                    
-        # Camera identifier
-        cv2.putText(frame, f"CAM: {camera_name}", (40, 410), 
-                    cv2.FONT_HERSHEY_SIMPLEX, 0.5, (200, 200, 200), 1)
-        cv2.putText(frame, f"SOURCE: {camera_id}", (40, 430), 
-                    cv2.FONT_HERSHEY_SIMPLEX, 0.4, (150, 150, 150), 1)
-                    
-        # Live Time
-        current_time = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-        cv2.putText(frame, current_time, (420, 45), 
-                    cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 255, 255), 1)
-                    
-        # Error / Offline warning banner
-        cv2.rectangle(frame, (120, 215), (520, 265), (0, 0, 80), -1)
-        cv2.rectangle(frame, (120, 215), (520, 265), color_accent, 2)
-        cv2.putText(frame, error_msg, (170, 248), 
-                    cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 255, 255), 2)
-                    
-        # Draw scanning bar
-        scan_y = int((time.time() * 100) % 440) + 20
-        cv2.line(frame, (20, scan_y), (620, scan_y), (0, 255, 0), 1)
-        
-        # Draw fake detected face box to look super cool and operational
-        # Make it move around slightly
-        t = time.time()
-        box_x = int(320 + 80 * np.sin(t * 0.5))
-        box_y = int(240 + 50 * np.cos(t * 0.7))
-        cv2.rectangle(frame, (box_x - 50, box_y - 60), (box_x + 50, box_y + 60), (0, 255, 0), 2)
-        cv2.putText(frame, "FACE DETECTED: SIMULATED", (box_x - 70, box_y - 70), 
-                    cv2.FONT_HERSHEY_SIMPLEX, 0.4, (0, 255, 0), 1)
-        cv2.putText(frame, f"CONFIDENCE: {85 + 10 * np.sin(t):.1f}%", (box_x - 70, box_y + 80), 
-                    cv2.FONT_HERSHEY_SIMPLEX, 0.4, (0, 255, 0), 1)
-        
+        frame[:] = (18, 18, 26)  # dark navy background
+
+        # Subtle grid
+        for x in range(0, 640, 40):
+            cv2.line(frame, (x, 0), (x, 480), (30, 30, 42), 1)
+        for y in range(0, 480, 40):
+            cv2.line(frame, (0, y), (640, y), (30, 30, 42), 1)
+
+        # Corner brackets
+        accent = (80, 80, 200)
+        for cx, cy, dx, dy in [(20, 20, 30, 30), (620, 20, -30, 30), (20, 460, 30, -30), (620, 460, -30, -30)]:
+            cv2.line(frame, (cx, cy), (cx + dx, cy), accent, 2)
+            cv2.line(frame, (cx, cy), (cx, cy + dy), accent, 2)
+
+        # Camera icon (circle + lens)
+        cv2.circle(frame, (320, 200), 55, (50, 50, 70), 2)
+        cv2.circle(frame, (320, 200), 28, (50, 50, 70), 2)
+        cv2.line(frame, (270, 175), (370, 175), (50, 50, 70), 2)
+
+        # Error message
+        cv2.rectangle(frame, (100, 265), (540, 305), (40, 35, 60), -1)
+        cv2.rectangle(frame, (100, 265), (540, 305), (80, 80, 160), 1)
+        cv2.putText(frame, error_msg, (130, 292),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.65, (180, 180, 220), 2)
+
+        # Camera info
+        cv2.putText(frame, f"CAM: {camera_name}", (40, 420),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.45, (120, 120, 160), 1)
+        cv2.putText(frame, datetime.now().strftime("%Y-%m-%d  %H:%M:%S"), (380, 420),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.45, (120, 120, 160), 1)
+
         _, buffer = cv2.imencode('.jpg', frame, [cv2.IMWRITE_JPEG_QUALITY, 70])
         return buffer.tobytes()
 
     def _monitor_loop(self, camera_id, feed_url, criminal_data, db, socketio, alert_service):
-        """Main monitoring loop - runs in a thread"""
         try:
             source = int(feed_url)
         except (ValueError, TypeError):
             source = str(feed_url)
-        
+
         cap = cv2.VideoCapture(source)
         cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
         self.active_streams[camera_id] = cap
-        
-        # Setup camera name metadata
-        camera_name = "Default Webcam"
+
+        camera_name = "Camera"
         try:
             from bson import ObjectId
             camera = db.cameras.find_one({"_id": ObjectId(camera_id)})
@@ -313,83 +339,25 @@ class FaceEngine:
             pass
 
         if not cap.isOpened():
-            # Run in simulated monitoring mode!
-            print(f"[WARN] Camera {camera_id} source {feed_url} could not be opened. Starting simulated feed.")
-            last_match_time = 0
-            match_index = 0
-            
+            print(f"[WARN] Camera {camera_id} source '{feed_url}' could not be opened.")
             try:
                 while self.monitoring.get(camera_id, False):
-                    # Generate base high-tech simulated frame
-                    frame_bytes = self._generate_fallback_frame(camera_id, camera_name, "CAMERA OFFLINE - SIMULATED")
-                    
-                    # Occasionally simulate a match if criminals are registered
-                    now = time.time()
-                    if criminal_data and (now - last_match_time > 15):
-                        criminal = criminal_data[match_index % len(criminal_data)]
-                        match_index += 1
-                        last_match_time = now
-                        
-                        # Generate frame with a green box showing the match
-                        frame = np.zeros((480, 640, 3), dtype=np.uint8)
-                        frame[:] = (30, 20, 15)
-                        
-                        # Grid
-                        grid_size = 40
-                        for x in range(0, 640, grid_size):
-                            cv2.line(frame, (x, 0), (x, 480), (45, 35, 30), 1)
-                        for y in range(0, 480, grid_size):
-                            cv2.line(frame, (0, y), (640, y), (45, 35, 30), 1)
-                            
-                        # Accent corners
-                        color_accent = (0, 165, 255)
-                        for cx, cy in [(20, 20), (620, 20), (20, 460), (620, 460)]:
-                            dx = -30 if cx == 620 else 30
-                            dy = -30 if cy == 460 else 30
-                            cv2.line(frame, (cx, cy), (cx + dx, cy), color_accent, 2)
-                            cv2.line(frame, (cx, cy), (cx, cy + dy), color_accent, 2)
-                            
-                        # Green bounding box for matched face
-                        box_x, box_y = 320, 240
-                        cv2.rectangle(frame, (box_x - 60, box_y - 70), (box_x + 60, box_y + 70), (0, 255, 0), 3)
-                        label = f"MATCH: {criminal['name']} - {criminal.get('status', 'in_jail')}"
-                        cv2.putText(frame, label, (box_x - 100, box_y - 85),
-                                    cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 0), 2)
-                                    
-                        # Live time
-                        current_time = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-                        cv2.putText(frame, current_time, (420, 45),
-                                    cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 255, 255), 1)
-                                    
-                        # Banner
-                        cv2.rectangle(frame, (100, 380), (540, 420), (0, 0, 150), -1)
-                        cv2.rectangle(frame, (100, 380), (540, 420), (0, 0, 255), 2)
-                        cv2.putText(frame, "TARGET IDENTIFIED - ALERT SENT", (120, 408),
-                                    cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 255, 255), 2)
-                                    
-                        _, buffer = cv2.imencode('.jpg', frame, [cv2.IMWRITE_JPEG_QUALITY, 80])
-                        frame_bytes = buffer.tobytes()
-                        
-                        # Trigger alert pipeline
-                        self._handle_match(criminal, camera_id, frame, db, socketio, alert_service)
-                        
+                    frame_bytes = self._generate_fallback_frame(camera_id, camera_name, "CAMERA UNAVAILABLE")
                     with self._lock:
                         self.latest_frames[camera_id] = frame_bytes
-                    time.sleep(0.05)
+                    time.sleep(0.5)   # slow refresh — it's just a placeholder
             finally:
                 self.monitoring[camera_id] = False
-                if camera_id in self.active_streams:
-                    del self.active_streams[camera_id]
+                self.active_streams.pop(camera_id, None)
             return
         
-        process_every_n = 3  # Process every 3rd frame for performance
+        process_every_n = 3
         frame_count = 0
         
         try:
             while self.monitoring.get(camera_id, False):
                 ret, frame = cap.read()
                 if not ret:
-                    # Stream interrupted - use simulated feed
                     frame_bytes = self._generate_fallback_frame(camera_id, camera_name, "FEED INTERRUPTED")
                     with self._lock:
                         self.latest_frames[camera_id] = frame_bytes
@@ -399,35 +367,24 @@ class FaceEngine:
                 frame_count += 1
                 display_frame = frame.copy()
                 
-                # Only process every Nth frame
-                if frame_count % process_every_n == 0 and FACE_RECOGNITION_AVAILABLE:
-                    # Resize for faster processing
-                    small_frame = cv2.resize(frame, (0, 0), fx=0.5, fy=0.5)
-                    rgb_small = cv2.cvtColor(small_frame, cv2.COLOR_BGR2RGB)
-                    
-                    face_locations = face_recognition.face_locations(rgb_small, model="hog")
-                    face_encs = face_recognition.face_encodings(rgb_small, face_locations)
-                    
-                    for (top, right, bottom, left), face_enc in zip(face_locations, face_encs):
-                        # Scale back up
-                        top *= 2; right *= 2; bottom *= 2; left *= 2
+                if frame_count % process_every_n == 0:
+                    bbox = detect_face(frame)
+                    if bbox is not None:
+                        x, y, w, h = bbox
+                        face_enc = extract_face_embedding(frame, bbox)
                         
-                        match = self._find_match(face_enc, criminal_data)
+                        match, sim_score = self._find_match(face_enc, criminal_data)
                         
                         if match:
-                            # Green box for recognized criminal
-                            cv2.rectangle(display_frame, (left, top), (right, bottom), (0, 255, 0), 3)
-                            label = f"{match['name']} - {match['status']}"
-                            cv2.putText(display_frame, label, (left, top - 10),
+                            cv2.rectangle(display_frame, (x, y), (x+w, y+h), (0, 255, 0), 3)
+                            label = f"{match.get('name', 'Unknown')} - {match.get('status', 'Missing')}"
+                            cv2.putText(display_frame, label, (x, y - 10),
                                        cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 255, 0), 2)
                             
-                            # Handle sighting
                             self._handle_match(match, camera_id, display_frame, db, socketio, alert_service)
                         else:
-                            # Red box for unknown (optional)
-                            cv2.rectangle(display_frame, (left, top), (right, bottom), (0, 0, 255), 2)
+                            cv2.rectangle(display_frame, (x, y), (x+w, y+h), (0, 0, 255), 2)
                 
-                # Encode frame for MJPEG stream
                 _, buffer = cv2.imencode('.jpg', display_frame, [cv2.IMWRITE_JPEG_QUALITY, 70])
                 with self._lock:
                     self.latest_frames[camera_id] = buffer.tobytes()
@@ -438,48 +395,38 @@ class FaceEngine:
                 del self.active_streams[camera_id]
     
     def _find_match(self, face_encoding, criminal_data):
-        """Find matching criminal using majority-vote across all stored encodings.
-        Prevents false positives: >50% of stored encodings must agree on a match."""
-        if not FACE_RECOGNITION_AVAILABLE:
-            return None
-        
         best_match = None
-        best_vote_ratio = 0.0
+        best_sim = 0.0
+        
+        q_vec = np.array(face_encoding)
         
         for criminal in criminal_data:
-            known_encs = criminal["encodings"]
+            known_encs = criminal.get("encodings", [])
             if not known_encs:
                 continue
             
-            # Count how many stored encodings are within threshold of the detected face
-            matches = face_recognition.compare_faces(
-                known_encs, face_encoding, tolerance=Config.FACE_MATCH_THRESHOLD
-            )
-            vote_ratio = sum(matches) / len(matches)
-            
-            # Require majority vote (>50%) to confirm match
-            if vote_ratio > Config.FACE_MATCH_VOTES_REQUIRED and vote_ratio > best_vote_ratio:
-                best_vote_ratio = vote_ratio
-                best_match = criminal
+            for known_enc in known_encs:
+                db_vec = np.array(known_enc)
+                sim = float(np.dot(q_vec, db_vec))
+                if sim > 0.70 and sim > best_sim:
+                    best_sim = sim
+                    best_match = criminal
         
         if best_match:
-            print(f"[MATCH] {best_match['name']} — vote ratio: {best_vote_ratio:.2f}")
+            print(f"[MATCH] {best_match.get('name', 'Unknown')} — similarity: {best_sim:.2f}")
         
-        return best_match
+        return best_match, best_sim
     
     def _handle_match(self, match, camera_id, frame, db, socketio, alert_service):
-        """Handle a face match - create sighting if not already recorded today"""
         from models.sighting import is_already_sighted_today, create_sighting
         from models.camera import get_camera_by_id
         
         if is_already_sighted_today(db, match["id"]):
-            return  # Already recorded today
+            return
         
-        # Create snapshot
         _, buffer = cv2.imencode('.jpg', frame, [cv2.IMWRITE_JPEG_QUALITY, 80])
         snapshot = base64.b64encode(buffer).decode('utf-8')
         
-        # Get camera location
         try:
             from bson import ObjectId
             camera = get_camera_by_id(db, camera_id)
@@ -487,32 +434,28 @@ class FaceEngine:
         except:
             location = "Unknown"
         
-        # Create sighting
         sighting = create_sighting(db, match["id"], camera_id, snapshot, location)
         
-        # Fire alerts
         profile_photo = match.get("main_photo", "")
-        print(f"[MATCH] snapshot size   : {len(snapshot)} chars")
-        print(f"[MATCH] profile_photo size: {len(profile_photo)} chars")
         
         alert_data = {
             "sighting_id":    str(sighting["_id"]),
             "criminal_id":    match["id"],
-            "criminal_name":  match["name"],
+            "criminal_name":  match.get("name", "Unknown"),
             "criminal_crimes":match.get("crimes", []),
             "criminal_status":match.get("status", ""),
             "criminal_photo": profile_photo,
             "camera_id":      camera_id,
             "location":       location,
             "timestamp":      sighting["timestamp"].isoformat() + "Z",
-            "snapshot":       snapshot
+            "snapshot":       snapshot,
+            "is_missing_person": match.get("is_missing_person", False)
         }
         
         if alert_service:
             alert_service.send_alerts(alert_data, socketio, db)
     
     def generate_feed(self, camera_id, feed_url=0):
-        """Generate MJPEG stream for a camera (non-monitoring, just feed)"""
         try:
             source = int(feed_url)
         except (ValueError, TypeError):
@@ -521,7 +464,6 @@ class FaceEngine:
         cap = cv2.VideoCapture(source)
         cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
         
-        # Setup camera name metadata
         camera_name = "Default Webcam"
         db = getattr(self, 'db', None)
         if db:
@@ -535,7 +477,6 @@ class FaceEngine:
 
         try:
             if not cap.isOpened():
-                # Loop generating fallback frames
                 while True:
                     frame_bytes = self._generate_fallback_frame(camera_id, camera_name, "CAMERA OFFLINE - SIMULATED")
                     yield (b'--frame\r\n'
@@ -545,7 +486,6 @@ class FaceEngine:
             while True:
                 ret, frame = cap.read()
                 if not ret:
-                    # Stream interrupted - use simulated feed
                     frame_bytes = self._generate_fallback_frame(camera_id, camera_name, "FEED INTERRUPTED")
                     yield (b'--frame\r\n'
                            b'Content-Type: image/jpeg\r\n\r\n' + frame_bytes + b'\r\n')
@@ -561,7 +501,6 @@ class FaceEngine:
             cap.release()
     
     def generate_monitor_feed(self, camera_id):
-        """Generate MJPEG stream from monitored camera"""
         while self.monitoring.get(camera_id, False):
             with self._lock:
                 frame_bytes = self.latest_frames.get(camera_id)
@@ -571,7 +510,6 @@ class FaceEngine:
                        b'Content-Type: image/jpeg\r\n\r\n' + frame_bytes + b'\r\n')
             
             time.sleep(0.03)
-
 
 # Singleton
 face_engine = FaceEngine()

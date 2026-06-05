@@ -5,7 +5,7 @@ import FaceCapture from '../../components/FaceCapture';
 
 const STEPS = ['Register', 'Enroll Face', 'Complete'];
 
-export default function CloakDeposit({ onDone }) {
+export default function CloakDeposit({ onDone, apiService = cloakAPI, isPods = false }) {
   const [step, setStep]         = useState(0);
   const [form, setForm]         = useState({
     customer_name: '', mobile: '', item_description: '', identity_proof: ''
@@ -19,9 +19,9 @@ export default function CloakDeposit({ onDone }) {
     e.preventDefault();
     setLoading(true);
     try {
-      const res = await cloakAPI.createSession(form);
+      const res = await apiService.createSession(form);
       setSession(res.data.session);
-      toast.success(`Locker #${res.data.locker_number} reserved for ${form.customer_name}`);
+      toast.success(`${isPods ? 'Pod' : 'Locker'} #${res.data.locker_number} reserved for ${form.customer_name}`);
       setStep(1);
     } catch (err) {
       toast.error(err.response?.data?.error || 'Failed to create session');
@@ -32,7 +32,7 @@ export default function CloakDeposit({ onDone }) {
   const handleFaceEnroll = async (frames) => {
     setEnrolling(true);
     try {
-      const res = await cloakAPI.enrollFace(session.id, frames);
+      const res = await apiService.enrollFace(session.id, frames);
       toast.success(res.data.message);
       setSession(prev => ({ ...prev, face_enrolled: true, face_encoding_count: res.data.encoding_count }));
       setStep(2);
@@ -89,7 +89,7 @@ export default function CloakDeposit({ onDone }) {
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
               <button type="button" className="btn btn-outline" onClick={onDone}>Cancel</button>
               <button type="submit" className="btn btn-primary" disabled={loading} id="btn-register-customer">
-                {loading ? <span className="spinner" /> : '→ Assign Locker'}
+                {loading ? <span className="spinner" /> : `→ Assign ${isPods ? 'Pod' : 'Locker'}`}
               </button>
             </div>
           </form>
@@ -101,7 +101,7 @@ export default function CloakDeposit({ onDone }) {
         <div className="animate-in">
           <div className="cloak-session-banner">
             🔑 Session: <strong>{session?.session_id}</strong> &nbsp;|&nbsp;
-            🗄️ Locker: <strong>#{session?.locker_number}</strong> &nbsp;|&nbsp;
+            {isPods ? '📦' : '🗄️'} {isPods ? 'Pod' : 'Locker'}: <strong>#{session?.locker_number}</strong> &nbsp;|&nbsp;
             👤 {session?.customer_name}
           </div>
           {enrolling ? (
@@ -134,7 +134,7 @@ export default function CloakDeposit({ onDone }) {
               <span className="cloak-success-val">{session?.session_id}</span>
             </div>
             <div className="cloak-success-item">
-              <span className="cloak-success-label">Locker Number</span>
+              <span className="cloak-success-label">{isPods ? 'Pod' : 'Locker'} Number</span>
               <span className="cloak-success-val" style={{ color: 'var(--accent)', fontWeight: 800, fontSize: 22 }}>
                 #{session?.locker_number}
               </span>
